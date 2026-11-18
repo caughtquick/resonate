@@ -1,6 +1,6 @@
-import { Theme } from "../theme.slint";
+import { Theme, CqCard, CqPillButton, CqSlider, CqSectionHeader } from "../theme.slint";
 import { SettingSwitchRow } from "../widgets/switch_row.slint";
-import { Slider, ScrollView } from "std-widgets.slint";
+import { ScrollView } from "std-widgets.slint";
 
 export component SettingsPage inherits ScrollView {
     in property <string> vendor: "Apple";
@@ -53,12 +53,8 @@ export component SettingsPage inherits ScrollView {
         VerticalLayout {
             spacing: 12px;
 
-            Text {
-                text: "SMART FEATURES";
-                color: Theme.text_muted;
-                font-size: 11px;
-                font-weight: 700;
-                letter-spacing: 1px;
+            CqSectionHeader {
+                title: "SMART FEATURES";
             }
 
             SettingSwitchRow {
@@ -71,12 +67,7 @@ export component SettingsPage inherits ScrollView {
         }
 
         // Vendor filtering note
-        if root.connected && root.vendor == "Apple" : Rectangle {
-            background: Theme.bg_card;
-            border-radius: Theme.radius_md;
-            border-width: 1px;
-            border-color: Theme.border;
-
+        if root.connected && root.vendor == "Apple" : CqCard {
             HorizontalLayout {
                 padding: 14px;
                 spacing: 12px;
@@ -98,12 +89,7 @@ export component SettingsPage inherits ScrollView {
             }
         }
 
-        if root.connected && root.vendor == "Bowers & Wilkins" : Rectangle {
-            background: Theme.bg_card;
-            border-radius: Theme.radius_md;
-            border-width: 1px;
-            border-color: Theme.border;
-
+        if root.connected && root.vendor == "Bowers & Wilkins" : CqCard {
             HorizontalLayout {
                 padding: 14px;
                 spacing: 12px;
@@ -129,21 +115,12 @@ export component SettingsPage inherits ScrollView {
         if !root.connected || root.vendor == "Apple" : VerticalLayout {
             spacing: 12px;
 
-            Text {
-                text: "APPLE & BEATS HARDWARE CONTROLS";
-                color: Theme.text_muted;
-                font-size: 11px;
-                font-weight: 700;
-                letter-spacing: 1px;
+            CqSectionHeader {
+                title: "APPLE & BEATS HARDWARE CONTROLS";
             }
 
             // Microphone routing card
-            Rectangle {
-                background: Theme.bg_card;
-                border-radius: Theme.radius_md;
-                border-width: 1px;
-                border-color: Theme.border;
-
+            CqCard {
                 VerticalLayout {
                     padding: 18px;
                     spacing: 12px;
@@ -172,88 +149,29 @@ export component SettingsPage inherits ScrollView {
                     HorizontalLayout {
                         spacing: 10px;
 
-                        // Auto
-                        Rectangle {
-                            border-radius: Theme.radius_pill;
-                            background: root.mic_mode == "auto" ? Theme.accent : Theme.bg_input;
-                            border-width: 1px;
-                            border-color: root.mic_mode == "auto" ? Theme.accent : Theme.border;
-                            height: 34px;
-
-                            HorizontalLayout {
-                                padding-left: 16px;
-                                padding-right: 16px;
-
-                                Text {
-                                    text: "Automatic (Optimal)";
-                                    color: root.mic_mode == "auto" ? Theme.bg_darkest : Theme.text_secondary;
-                                    font-size: 12px;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
-                                }
-                            }
-
-                            TouchArea { clicked => { root.set_mic_mode("auto"); } }
+                        CqPillButton {
+                            text: "Automatic (Optimal)";
+                            variant: root.mic_mode == "auto" ? "accent" : "subtle";
+                            clicked => { root.set_mic_mode("auto"); }
                         }
 
-                        // Always Left
-                        Rectangle {
-                            border-radius: Theme.radius_pill;
-                            background: root.mic_mode == "left" ? Theme.accent : Theme.bg_input;
-                            border-width: 1px;
-                            border-color: root.mic_mode == "left" ? Theme.accent : Theme.border;
-                            height: 34px;
-
-                            HorizontalLayout {
-                                padding-left: 16px;
-                                padding-right: 16px;
-
-                                Text {
-                                    text: "Always Left Earbud";
-                                    color: root.mic_mode == "left" ? Theme.bg_darkest : Theme.text_secondary;
-                                    font-size: 12px;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
-                                }
-                            }
-
-                            TouchArea { clicked => { root.set_mic_mode("left"); } }
+                        CqPillButton {
+                            text: "Always Left Earbud";
+                            variant: root.mic_mode == "left" ? "accent" : "subtle";
+                            clicked => { root.set_mic_mode("left"); }
                         }
 
-                        // Always Right
-                        Rectangle {
-                            border-radius: Theme.radius_pill;
-                            background: root.mic_mode == "right" ? Theme.accent : Theme.bg_input;
-                            border-width: 1px;
-                            border-color: root.mic_mode == "right" ? Theme.accent : Theme.border;
-                            height: 34px;
-
-                            HorizontalLayout {
-                                padding-left: 16px;
-                                padding-right: 16px;
-
-                                Text {
-                                    text: "Always Right Earbud";
-                                    color: root.mic_mode == "right" ? Theme.bg_darkest : Theme.text_secondary;
-                                    font-size: 12px;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
-                                }
-                            }
-
-                            TouchArea { clicked => { root.set_mic_mode("right"); } }
+                        CqPillButton {
+                            text: "Always Right Earbud";
+                            variant: root.mic_mode == "right" ? "accent" : "subtle";
+                            clicked => { root.set_mic_mode("right"); }
                         }
                     }
                 }
             }
 
             // Chime Volume Slider Card
-            Rectangle {
-                background: Theme.bg_card;
-                border-radius: Theme.radius_md;
-                border-width: 1px;
-                border-color: Theme.border;
-
+            CqCard {
                 VerticalLayout {
                     padding: 18px;
                     spacing: 12px;
@@ -287,10 +205,10 @@ export component SettingsPage inherits ScrollView {
                         }
                     }
 
-                    Slider {
-                        minimum: 0;
-                        maximum: 100;
-                        value: root.chime_volume;
+                    CqSlider {
+                        minimum: 0.0;
+                        maximum: 100.0;
+                        value: root.chime_volume * 1.0;
                         changed(val) => {
                             root.chime_volume = Math.round(val);
                             root.set_chime_volume(Math.round(val));
@@ -329,21 +247,12 @@ export component SettingsPage inherits ScrollView {
         if !root.connected || root.vendor == "Bowers & Wilkins" : VerticalLayout {
             spacing: 12px;
 
-            Text {
-                text: "BOWERS & WILKINS HARDWARE CONTROLS";
-                color: Theme.text_muted;
-                font-size: 11px;
-                font-weight: 700;
-                letter-spacing: 1px;
+            CqSectionHeader {
+                title: "BOWERS & WILKINS HARDWARE CONTROLS";
             }
 
             // Standby Timer Card
-            Rectangle {
-                background: Theme.bg_card;
-                border-radius: Theme.radius_md;
-                border-width: 1px;
-                border-color: Theme.border;
-
+            CqCard {
                 VerticalLayout {
                     padding: 18px;
                     spacing: 12px;
@@ -368,104 +277,35 @@ export component SettingsPage inherits ScrollView {
                     HorizontalLayout {
                         spacing: 10px;
 
-                        Rectangle {
-                            border-radius: Theme.radius_pill;
-                            background: root.standby_minutes == 0 ? Theme.accent : Theme.bg_input;
-                            border-width: 1px;
-                            border-color: root.standby_minutes == 0 ? Theme.accent : Theme.border;
-                            height: 32px;
-
-                            HorizontalLayout {
-                                padding-left: 14px;
-                                padding-right: 14px;
-
-                                Text {
-                                    text: "Never";
-                                    color: root.standby_minutes == 0 ? Theme.bg_darkest : Theme.text_secondary;
-                                    font-size: 12px;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
-                                }
-                            }
-                            TouchArea { clicked => { root.set_standby("never"); } }
+                        CqPillButton {
+                            text: "Never";
+                            variant: root.standby_minutes == 0 ? "accent" : "subtle";
+                            clicked => { root.set_standby("never"); }
                         }
 
-                        Rectangle {
-                            border-radius: Theme.radius_pill;
-                            background: root.standby_minutes == 10 ? Theme.accent : Theme.bg_input;
-                            border-width: 1px;
-                            border-color: root.standby_minutes == 10 ? Theme.accent : Theme.border;
-                            height: 32px;
-
-                            HorizontalLayout {
-                                padding-left: 14px;
-                                padding-right: 14px;
-
-                                Text {
-                                    text: "10 Minutes";
-                                    color: root.standby_minutes == 10 ? Theme.bg_darkest : Theme.text_secondary;
-                                    font-size: 12px;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
-                                }
-                            }
-                            TouchArea { clicked => { root.set_standby("10m"); } }
+                        CqPillButton {
+                            text: "10 Minutes";
+                            variant: root.standby_minutes == 10 ? "accent" : "subtle";
+                            clicked => { root.set_standby("10m"); }
                         }
 
-                        Rectangle {
-                            border-radius: Theme.radius_pill;
-                            background: root.standby_minutes == 15 ? Theme.accent : Theme.bg_input;
-                            border-width: 1px;
-                            border-color: root.standby_minutes == 15 ? Theme.accent : Theme.border;
-                            height: 32px;
-
-                            HorizontalLayout {
-                                padding-left: 14px;
-                                padding-right: 14px;
-
-                                Text {
-                                    text: "15 Minutes";
-                                    color: root.standby_minutes == 15 ? Theme.bg_darkest : Theme.text_secondary;
-                                    font-size: 12px;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
-                                }
-                            }
-                            TouchArea { clicked => { root.set_standby("15m"); } }
+                        CqPillButton {
+                            text: "15 Minutes";
+                            variant: root.standby_minutes == 15 ? "accent" : "subtle";
+                            clicked => { root.set_standby("15m"); }
                         }
 
-                        Rectangle {
-                            border-radius: Theme.radius_pill;
-                            background: root.standby_minutes == 30 ? Theme.accent : Theme.bg_input;
-                            border-width: 1px;
-                            border-color: root.standby_minutes == 30 ? Theme.accent : Theme.border;
-                            height: 32px;
-
-                            HorizontalLayout {
-                                padding-left: 14px;
-                                padding-right: 14px;
-
-                                Text {
-                                    text: "30 Minutes";
-                                    color: root.standby_minutes == 30 ? Theme.bg_darkest : Theme.text_secondary;
-                                    font-size: 12px;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
-                                }
-                            }
-                            TouchArea { clicked => { root.set_standby("30m"); } }
+                        CqPillButton {
+                            text: "30 Minutes";
+                            variant: root.standby_minutes == 30 ? "accent" : "subtle";
+                            clicked => { root.set_standby("30m"); }
                         }
                     }
                 }
             }
 
             // Quick Action Button Card (Dynamic Active State)
-            Rectangle {
-                background: Theme.bg_card;
-                border-radius: Theme.radius_md;
-                border-width: 1px;
-                border-color: Theme.border;
-
+            CqCard {
                 VerticalLayout {
                     padding: 18px;
                     spacing: 12px;
@@ -490,60 +330,23 @@ export component SettingsPage inherits ScrollView {
                     HorizontalLayout {
                         spacing: 10px;
 
-                        Rectangle {
-                            border-radius: Theme.radius_pill;
-                            background: root.action_button == "anc" ? Theme.accent : Theme.bg_input;
-                            border-width: 1px;
-                            border-color: root.action_button == "anc" ? Theme.accent : Theme.border;
-                            height: 34px;
-
-                            HorizontalLayout {
-                                padding-left: 16px;
-                                padding-right: 16px;
-
-                                Text {
-                                    text: "Toggle Listening Modes (ANC)";
-                                    color: root.action_button == "anc" ? Theme.bg_darkest : Theme.text_secondary;
-                                    font-size: 12px;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
-                                }
-                            }
-                            TouchArea { clicked => { root.set_action_button("anc"); } }
+                        CqPillButton {
+                            text: "Toggle Listening Modes (ANC)";
+                            variant: root.action_button == "anc" ? "accent" : "subtle";
+                            clicked => { root.set_action_button("anc"); }
                         }
 
-                        Rectangle {
-                            border-radius: Theme.radius_pill;
-                            background: root.action_button == "voice" ? Theme.accent : Theme.bg_input;
-                            border-width: 1px;
-                            border-color: root.action_button == "voice" ? Theme.accent : Theme.border;
-                            height: 34px;
-
-                            HorizontalLayout {
-                                padding-left: 16px;
-                                padding-right: 16px;
-
-                                Text {
-                                    text: "Trigger Voice Assistant";
-                                    color: root.action_button == "voice" ? Theme.bg_darkest : Theme.text_secondary;
-                                    font-size: 12px;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
-                                }
-                            }
-                            TouchArea { clicked => { root.set_action_button("voice"); } }
+                        CqPillButton {
+                            text: "Trigger Voice Assistant";
+                            variant: root.action_button == "voice" ? "accent" : "subtle";
+                            clicked => { root.set_action_button("voice"); }
                         }
                     }
                 }
             }
 
             // Hardware Wear Sensor Sensitivity Card
-            Rectangle {
-                background: Theme.bg_card;
-                border-radius: Theme.radius_md;
-                border-width: 1px;
-                border-color: Theme.border;
-
+            CqCard {
                 VerticalLayout {
                     padding: 18px;
                     spacing: 12px;
@@ -568,92 +371,28 @@ export component SettingsPage inherits ScrollView {
                     HorizontalLayout {
                         spacing: 10px;
 
-                        Rectangle {
-                            border-radius: Theme.radius_pill;
-                            background: (!root.ear_detection || root.wear_sensitivity < 0) ? Theme.accent : Theme.bg_input;
-                            border-width: 1px;
-                            border-color: (!root.ear_detection || root.wear_sensitivity < 0) ? Theme.accent : Theme.border;
-                            height: 32px;
-
-                            HorizontalLayout {
-                                padding-left: 14px;
-                                padding-right: 14px;
-
-                                Text {
-                                    text: "Disabled";
-                                    color: (!root.ear_detection || root.wear_sensitivity < 0) ? Theme.bg_darkest : Theme.text_secondary;
-                                    font-size: 12px;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
-                                }
-                            }
-                            TouchArea { clicked => { root.set_wear_sensitivity("off"); } }
+                        CqPillButton {
+                            text: "Disabled";
+                            variant: (!root.ear_detection || root.wear_sensitivity < 0) ? "accent" : "subtle";
+                            clicked => { root.set_wear_sensitivity("off"); }
                         }
 
-                        Rectangle {
-                            border-radius: Theme.radius_pill;
-                            background: (root.ear_detection && root.wear_sensitivity == 0) ? Theme.accent : Theme.bg_input;
-                            border-width: 1px;
-                            border-color: (root.ear_detection && root.wear_sensitivity == 0) ? Theme.accent : Theme.border;
-                            height: 32px;
-
-                            HorizontalLayout {
-                                padding-left: 14px;
-                                padding-right: 14px;
-
-                                Text {
-                                    text: "Low";
-                                    color: (root.ear_detection && root.wear_sensitivity == 0) ? Theme.bg_darkest : Theme.text_secondary;
-                                    font-size: 12px;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
-                                }
-                            }
-                            TouchArea { clicked => { root.set_wear_sensitivity("low"); } }
+                        CqPillButton {
+                            text: "Low";
+                            variant: (root.ear_detection && root.wear_sensitivity == 0) ? "accent" : "subtle";
+                            clicked => { root.set_wear_sensitivity("low"); }
                         }
 
-                        Rectangle {
-                            border-radius: Theme.radius_pill;
-                            background: (root.ear_detection && root.wear_sensitivity == 1) ? Theme.accent : Theme.bg_input;
-                            border-width: 1px;
-                            border-color: (root.ear_detection && root.wear_sensitivity == 1) ? Theme.accent : Theme.border;
-                            height: 32px;
-
-                            HorizontalLayout {
-                                padding-left: 14px;
-                                padding-right: 14px;
-
-                                Text {
-                                    text: "Normal";
-                                    color: (root.ear_detection && root.wear_sensitivity == 1) ? Theme.bg_darkest : Theme.text_secondary;
-                                    font-size: 12px;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
-                                }
-                            }
-                            TouchArea { clicked => { root.set_wear_sensitivity("medium"); } }
+                        CqPillButton {
+                            text: "Normal";
+                            variant: (root.ear_detection && root.wear_sensitivity == 1) ? "accent" : "subtle";
+                            clicked => { root.set_wear_sensitivity("medium"); }
                         }
 
-                        Rectangle {
-                            border-radius: Theme.radius_pill;
-                            background: (root.ear_detection && root.wear_sensitivity == 2) ? Theme.accent : Theme.bg_input;
-                            border-width: 1px;
-                            border-color: (root.ear_detection && root.wear_sensitivity == 2) ? Theme.accent : Theme.border;
-                            height: 32px;
-
-                            HorizontalLayout {
-                                padding-left: 14px;
-                                padding-right: 14px;
-
-                                Text {
-                                    text: "High";
-                                    color: (root.ear_detection && root.wear_sensitivity == 2) ? Theme.bg_darkest : Theme.text_secondary;
-                                    font-size: 12px;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
-                                }
-                            }
-                            TouchArea { clicked => { root.set_wear_sensitivity("high"); } }
+                        CqPillButton {
+                            text: "High";
+                            variant: (root.ear_detection && root.wear_sensitivity == 2) ? "accent" : "subtle";
+                            clicked => { root.set_wear_sensitivity("high"); }
                         }
                     }
                 }

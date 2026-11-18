@@ -112,19 +112,15 @@ pub fn parse_eq_gains(preset_str: &str) -> (f32, f32) {
 
     for part in preset_str.split(',') {
         let trimmed = part.trim();
-        if trimmed.to_lowercase().starts_with("bass:") {
-            if let Some(val_str) = trimmed.strip_prefix("Bass:") {
-                let clean = val_str.replace("dB", "").replace('+', "").trim().to_string();
-                if let Ok(val) = clean.parse::<f32>() {
-                    bass = val;
-                }
+        if let Some(val_str) = trimmed.strip_prefix("Bass:").or_else(|| trimmed.strip_prefix("bass:")) {
+            let clean = val_str.replace("dB", "").replace('+', "");
+            if let Ok(val) = clean.trim().parse::<f32>() {
+                bass = val;
             }
-        } else if trimmed.to_lowercase().starts_with("treble:") {
-            if let Some(val_str) = trimmed.strip_prefix("Treble:") {
-                let clean = val_str.replace("dB", "").replace('+', "").trim().to_string();
-                if let Ok(val) = clean.parse::<f32>() {
-                    treble = val;
-                }
+        } else if let Some(val_str) = trimmed.strip_prefix("Treble:").or_else(|| trimmed.strip_prefix("treble:")) {
+            let clean = val_str.replace("dB", "").replace('+', "");
+            if let Ok(val) = clean.trim().parse::<f32>() {
+                treble = val;
             }
         }
     }
@@ -276,10 +272,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_dbus_client_live_query() {
-        if let Ok(client) = ResonateDbusClient::connect().await {
-            if let Ok(status) = client.get_status().await {
-                assert!(!status.device_name.is_empty() || !status.connected);
-            }
+        if let Ok(client) = ResonateDbusClient::connect().await
+            && let Ok(status) = client.get_status().await
+        {
+            assert!(!status.device_name.is_empty() || !status.connected);
         }
     }
 }

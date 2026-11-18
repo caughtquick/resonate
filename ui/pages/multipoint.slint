@@ -1,4 +1,4 @@
-import { Theme } from "../theme.slint";
+import { Theme, CqCard, CqButton, CqStatusPill, CqSectionHeader, CqEmptyState } from "../theme.slint";
 import { ScrollView } from "std-widgets.slint";
 
 export struct DeviceEntry {
@@ -46,48 +46,12 @@ export component MultipointPage inherits ScrollView {
                 }
             }
 
-            Rectangle {
-                border-radius: Theme.radius_md;
-                background: touch_refresh.has_hover ? Theme.bg_card_hover : Theme.bg_card;
-                border-width: 1px;
-                border-color: touch_refresh.has_hover ? Theme.text_secondary : Theme.border;
-                height: 36px;
-
-                animate background { duration: 150ms; }
-                animate border-color { duration: 150ms; }
-
-                HorizontalLayout {
-                    padding-left: 14px;
-                    padding-right: 14px;
-                    spacing: 8px;
-                    alignment: center;
-
-                    VerticalLayout {
-                        alignment: center;
-
-                        Image {
-                            source: @image-url("../../assets/icons/refresh.svg");
-                            width: 14px;
-                            height: 14px;
-                            image-fit: contain;
-                            colorize: touch_refresh.has_hover ? Theme.accent : Theme.text_primary;
-                        }
-                    }
-
-                    Text {
-                        text: "Refresh";
-                        color: touch_refresh.has_hover ? Theme.accent : Theme.text_primary;
-                        font-size: 13px;
-                        font-weight: 600;
-                        vertical-alignment: center;
-                    }
-                }
-
-                touch_refresh := TouchArea {
-                    clicked => {
-                        root.refresh_devices();
-                    }
-                }
+            CqButton {
+                text: "Refresh";
+                icon: @image-url("../../assets/icons/refresh.svg");
+                has_icon: true;
+                variant: "secondary";
+                clicked => { root.refresh_devices(); }
             }
         }
 
@@ -95,19 +59,11 @@ export component MultipointPage inherits ScrollView {
         if root.is_connected_bw : VerticalLayout {
             spacing: 12px;
 
-            Text {
-                text: "BOWERS & WILKINS ACTIVE MULTIPOINT ROUTING";
-                color: Theme.text_muted;
-                font-size: 11px;
-                font-weight: 700;
-                letter-spacing: 1px;
+            CqSectionHeader {
+                title: "BOWERS & WILKINS ACTIVE MULTIPOINT ROUTING";
             }
 
-            if root.multipoint_slots.length == 0 : Rectangle {
-                background: Theme.bg_card;
-                border-radius: Theme.radius_md;
-                border-width: 1px;
-                border-color: Theme.border;
+            if root.multipoint_slots.length == 0 : CqCard {
                 height: 72px;
 
                 Text {
@@ -119,13 +75,9 @@ export component MultipointPage inherits ScrollView {
                 }
             }
 
-            for slot in root.multipoint_slots : Rectangle {
-                background: Theme.bg_card;
-                border-radius: Theme.radius_md;
-                border-width: 1px;
-                border-color: slot.connected ? Theme.accent : Theme.border;
+            for slot in root.multipoint_slots : CqCard {
                 height: 72px;
-                clip: true;
+                card_border: slot.connected ? Theme.accent : Theme.border;
 
                 HorizontalLayout {
                     padding-left: 18px;
@@ -174,25 +126,11 @@ export component MultipointPage inherits ScrollView {
                                     font-weight: 600;
                                 }
 
-                                if slot.connected : Rectangle {
-                                    border-radius: Theme.radius_pill;
-                                    background: #b8bb2622;
-                                    border-width: 1px;
-                                    border-color: #b8bb2655;
-                                    height: 18px;
-
-                                    HorizontalLayout {
-                                        padding-left: 6px;
-                                        padding-right: 6px;
-
-                                        Text {
-                                            text: "Routed Active";
-                                            color: Theme.success;
-                                            font-size: 10px;
-                                            font-weight: 600;
-                                            vertical-alignment: center;
-                                        }
-                                    }
+                                if slot.connected : CqStatusPill {
+                                    text: "Routed Active";
+                                    dot_color: Theme.success;
+                                    pill_bg: Theme.icon_bg_green;
+                                    pill_border: Theme.success;
                                 }
                             }
 
@@ -210,62 +148,14 @@ export component MultipointPage inherits ScrollView {
                         HorizontalLayout {
                             spacing: 10px;
 
-                            if !slot.connected : Rectangle {
-                                border-radius: Theme.radius_md;
-                                background: touch_mp_c.has_hover ? Theme.accent : Theme.accent_subtle;
-                                border-width: 1px;
-                                border-color: Theme.accent;
-                                height: 36px;
-
-                                animate background { duration: 150ms; }
-                                animate border-color { duration: 150ms; }
-
-                                HorizontalLayout {
-                                    padding-left: 16px;
-                                    padding-right: 16px;
-
-                                    Text {
-                                        text: "Connect Slot";
-                                        color: touch_mp_c.has_hover ? Theme.bg_darkest : Theme.accent;
-                                        font-size: 13px;
-                                        font-weight: 600;
-                                        vertical-alignment: center;
-                                    }
-                                }
-
-                                touch_mp_c := TouchArea {
-                                    clicked => {
-                                        root.connect_multipoint(slot.address != "" ? slot.address : slot.name);
-                                    }
-                                }
-                            }
-
-                            if slot.connected : Rectangle {
-                                border-radius: Theme.radius_md;
-                                background: touch_mp_dc.has_hover ? #fb493422 : Theme.bg_input;
-                                border-width: 1px;
-                                border-color: touch_mp_dc.has_hover ? Theme.danger : Theme.border;
-                                height: 36px;
-
-                                animate background { duration: 150ms; }
-                                animate border-color { duration: 150ms; }
-
-                                HorizontalLayout {
-                                    padding-left: 16px;
-                                    padding-right: 16px;
-
-                                    Text {
-                                        text: "Disconnect Slot";
-                                        color: touch_mp_dc.has_hover ? Theme.danger : Theme.text_secondary;
-                                        font-size: 13px;
-                                        font-weight: 600;
-                                        vertical-alignment: center;
-                                    }
-                                }
-
-                                touch_mp_dc := TouchArea {
-                                    clicked => {
+                            CqButton {
+                                text: slot.connected ? "Disconnect Slot" : "Connect Slot";
+                                variant: slot.connected ? "danger" : "primary";
+                                clicked => {
+                                    if slot.connected {
                                         root.disconnect_multipoint(slot.address != "" ? slot.address : slot.name);
+                                    } else {
+                                        root.connect_multipoint(slot.address != "" ? slot.address : slot.name);
                                     }
                                 }
                             }
@@ -279,37 +169,18 @@ export component MultipointPage inherits ScrollView {
         VerticalLayout {
             spacing: 12px;
 
-            Text {
-                text: "PAIRED HEADPHONES INVENTORY";
-                color: Theme.text_muted;
-                font-size: 11px;
-                font-weight: 700;
-                letter-spacing: 1px;
+            CqSectionHeader {
+                title: "PAIRED HEADPHONES INVENTORY";
             }
 
-            if root.devices.length == 0 : Rectangle {
-                background: Theme.bg_card;
-                border-radius: Theme.radius_md;
-                border-width: 1px;
-                border-color: Theme.border;
-                height: 100px;
-
-                Text {
-                    text: "No paired AirPods or Bowers & Wilkins headphones detected in BlueZ.";
-                    color: Theme.text_muted;
-                    font-size: 13px;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
+            if root.devices.length == 0 : CqEmptyState {
+                title: "No Paired Headphones";
+                subtitle: "No paired AirPods or Bowers & Wilkins headphones detected in BlueZ.";
             }
 
-            for dev in root.devices : Rectangle {
-                background: Theme.bg_card;
-                border-radius: Theme.radius_md;
-                border-width: 1px;
-                border-color: dev.connected ? Theme.accent : Theme.border;
+            for dev in root.devices : CqCard {
                 height: 72px;
-                clip: true;
+                card_border: dev.connected ? Theme.accent : Theme.border;
 
                 HorizontalLayout {
                     padding-left: 18px;
@@ -359,25 +230,11 @@ export component MultipointPage inherits ScrollView {
                                     font-weight: 600;
                                 }
 
-                                if dev.connected : Rectangle {
-                                    border-radius: Theme.radius_pill;
-                                    background: #b8bb2622;
-                                    border-width: 1px;
-                                    border-color: #b8bb2655;
-                                    height: 18px;
-
-                                    HorizontalLayout {
-                                        padding-left: 6px;
-                                        padding-right: 6px;
-
-                                        Text {
-                                            text: "Active";
-                                            color: Theme.success;
-                                            font-size: 10px;
-                                            font-weight: 600;
-                                            vertical-alignment: center;
-                                        }
-                                    }
+                                if dev.connected : CqStatusPill {
+                                    text: "Active";
+                                    dot_color: Theme.success;
+                                    pill_bg: Theme.icon_bg_green;
+                                    pill_border: Theme.success;
                                 }
                             }
 
@@ -395,62 +252,14 @@ export component MultipointPage inherits ScrollView {
                         HorizontalLayout {
                             spacing: 10px;
 
-                            if !dev.connected : Rectangle {
-                                border-radius: Theme.radius_md;
-                                background: touch_connect.has_hover ? Theme.accent : Theme.accent_subtle;
-                                border-width: 1px;
-                                border-color: Theme.accent;
-                                height: 36px;
-
-                                animate background { duration: 150ms; }
-                                animate border-color { duration: 150ms; }
-
-                                HorizontalLayout {
-                                    padding-left: 16px;
-                                    padding-right: 16px;
-
-                                    Text {
-                                        text: "Connect";
-                                        color: touch_connect.has_hover ? Theme.bg_darkest : Theme.accent;
-                                        font-size: 13px;
-                                        font-weight: 600;
-                                        vertical-alignment: center;
-                                    }
-                                }
-
-                                touch_connect := TouchArea {
-                                    clicked => {
-                                        root.connect_device(dev.address);
-                                    }
-                                }
-                            }
-
-                            if dev.connected : Rectangle {
-                                border-radius: Theme.radius_md;
-                                background: touch_dc.has_hover ? #fb493422 : Theme.bg_input;
-                                border-width: 1px;
-                                border-color: touch_dc.has_hover ? Theme.danger : Theme.border;
-                                height: 36px;
-
-                                animate background { duration: 150ms; }
-                                animate border-color { duration: 150ms; }
-
-                                HorizontalLayout {
-                                    padding-left: 16px;
-                                    padding-right: 16px;
-
-                                    Text {
-                                        text: "Disconnect";
-                                        color: touch_dc.has_hover ? Theme.danger : Theme.text_secondary;
-                                        font-size: 13px;
-                                        font-weight: 600;
-                                        vertical-alignment: center;
-                                    }
-                                }
-
-                                touch_dc := TouchArea {
-                                    clicked => {
+                            CqButton {
+                                text: dev.connected ? "Disconnect" : "Connect";
+                                variant: dev.connected ? "danger" : "primary";
+                                clicked => {
+                                    if dev.connected {
                                         root.disconnect_device(dev.address);
+                                    } else {
+                                        root.connect_device(dev.address);
                                     }
                                 }
                             }

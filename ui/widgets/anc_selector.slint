@@ -1,20 +1,13 @@
-import { Theme } from "../theme.slint";
+import { Theme, CqInteractiveCard } from "../theme.slint";
 
-export component AncModeCard inherits Rectangle {
+export component AncModeCard inherits CqInteractiveCard {
     in property <string> mode_id: "off";
     in property <string> title: "Off";
     in property <string> description: "Passive isolation";
     in property <bool> is_active: false;
-    callback clicked();
 
-    background: is_active ? Theme.bg_card_active : (touch.has_hover ? Theme.bg_card_hover : Theme.bg_card);
-    border-radius: Theme.radius_md;
-    border-width: is_active ? 1.5px : 1px;
-    border-color: is_active ? Theme.accent : Theme.border;
+    active: root.is_active;
     height: 64px;
-
-    animate background { duration: 150ms; }
-    animate border-color { duration: 150ms; }
 
     HorizontalLayout {
         padding-left: 14px;
@@ -22,7 +15,6 @@ export component AncModeCard inherits Rectangle {
         spacing: 12px;
         alignment: start;
 
-        // Mode icon pill - centered vertically in the card
         VerticalLayout {
             alignment: center;
 
@@ -66,12 +58,6 @@ export component AncModeCard inherits Rectangle {
                 color: Theme.text_secondary;
                 font-size: 11px;
             }
-        }
-    }
-
-    touch := TouchArea {
-        clicked => {
-            root.clicked();
         }
     }
 }

@@ -1,4 +1,4 @@
-import { Theme } from "../theme.slint";
+import { Theme, CqCard, CqStatusPill, CqPillButton, CqSectionHeader } from "../theme.slint";
 import { BatteryPod } from "../widgets/battery_card.slint";
 import { AncModeCard } from "../widgets/anc_selector.slint";
 import { SettingSwitchRow } from "../widgets/switch_row.slint";
@@ -43,12 +43,7 @@ export component DashboardPage inherits ScrollView {
         alignment: start;
 
         // HERO DEVICE CARD
-        Rectangle {
-            background: Theme.bg_card;
-            border-radius: Theme.radius_lg;
-            border-width: 1px;
-            border-color: Theme.border;
-
+        CqCard {
             VerticalLayout {
                 padding: 18px;
                 spacing: 14px;
@@ -60,7 +55,7 @@ export component DashboardPage inherits ScrollView {
                         spacing: 16px;
                         alignment: start;
 
-                        // Device avatar with amber/neutral background - centered vertically
+                        // Device avatar with accent wash background
                         VerticalLayout {
                             alignment: center;
 
@@ -137,63 +132,18 @@ export component DashboardPage inherits ScrollView {
                             alignment: center;
                             spacing: 12px;
 
-                            Rectangle {
-                                border-radius: Theme.radius_pill;
-                                background: root.connected ? #b8bb2622 : #fb493422;
-                                border-width: 1px;
-                                border-color: root.connected ? #b8bb2666 : #fb493466;
-                                height: 28px;
-
-                                HorizontalLayout {
-                                    padding-left: 10px;
-                                    padding-right: 10px;
-                                    spacing: 6px;
-                                    alignment: center;
-
-                                    VerticalLayout {
-                                        alignment: center;
-                                        Rectangle {
-                                            width: 6px;
-                                            height: 6px;
-                                            border-radius: 3px;
-                                            background: root.connected ? Theme.success : Theme.danger;
-                                        }
-                                    }
-
-                                    Text {
-                                        text: root.connected ? "Connected" : "Disconnected";
-                                        color: root.connected ? Theme.success : Theme.danger;
-                                        font-size: 12px;
-                                        font-weight: 600;
-                                        vertical-alignment: center;
-                                    }
-                                }
+                            CqStatusPill {
+                                text: root.connected ? "Connected" : "Disconnected";
+                                dot_color: root.connected ? Theme.success : Theme.danger;
+                                pill_bg: root.connected ? Theme.icon_bg_green : Theme.icon_bg_red;
+                                pill_border: root.connected ? Theme.success : Theme.danger;
                             }
 
-                            if root.connected : Rectangle {
-                                border-radius: Theme.radius_md;
-                                background: Theme.bg_pill;
-                                border-width: 1px;
-                                border-color: Theme.border;
-                                height: 30px;
-
-                                HorizontalLayout {
-                                    padding-left: 12px;
-                                    padding-right: 12px;
-
-                                    Text {
-                                        text: "Disconnect";
-                                        color: Theme.text_primary;
-                                        font-size: 12px;
-                                        font-weight: 600;
-                                        vertical-alignment: center;
-                                    }
-                                }
-
-                                TouchArea {
-                                    clicked => {
-                                        root.disconnect_clicked();
-                                    }
+                            if root.connected : CqPillButton {
+                                text: "Disconnect";
+                                variant: "subtle";
+                                clicked => {
+                                    root.disconnect_clicked();
                                 }
                             }
                         }
@@ -207,12 +157,8 @@ export component DashboardPage inherits ScrollView {
             spacing: 10px;
             alignment: start;
 
-            Text {
-                text: "BATTERY TELEMETRY";
-                color: Theme.text_muted;
-                font-size: 11px;
-                font-weight: 700;
-                letter-spacing: 1.5px;
+            CqSectionHeader {
+                title: "BATTERY TELEMETRY";
             }
 
             HorizontalLayout {
@@ -262,12 +208,8 @@ export component DashboardPage inherits ScrollView {
             spacing: 10px;
             alignment: start;
 
-            Text {
-                text: "ACTIVE NOISE CANCELLATION";
-                color: Theme.text_muted;
-                font-size: 11px;
-                font-weight: 700;
-                letter-spacing: 1.5px;
+            CqSectionHeader {
+                title: "ACTIVE NOISE CANCELLATION";
             }
 
             HorizontalLayout {
@@ -336,12 +278,8 @@ export component DashboardPage inherits ScrollView {
             spacing: 10px;
             alignment: start;
 
-            Text {
-                text: "SMART FEATURES";
-                color: Theme.text_muted;
-                font-size: 11px;
-                font-weight: 700;
-                letter-spacing: 1.5px;
+            CqSectionHeader {
+                title: "SMART FEATURES";
             }
 
             VerticalLayout {

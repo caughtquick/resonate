@@ -4,7 +4,7 @@
 //! switching Active Noise Cancellation listening modes, tuning hardware equalizers,
 //! managing multipoint connections, and supervising the background daemon.
 
-use resonate::gui::{DeviceEntry, LogItem, MainWindow};
+use resonate::gui::{DeviceEntry, LogItem, MainWindow, Theme};
 
 use futures_lite::stream::StreamExt;
 use resonate::gui::dbus::{parse_eq_gains, ResonateDbusClient, ResonateStatusDto};
@@ -57,8 +57,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Initialize and watch hierarchical user theme from ~/.config/cquifw and ~/.config/resonate-studio
     let _studio_config = resonate::gui::theme::ensure_config_file();
-    resonate::gui::theme::apply_theme_to_ui(&main_window);
-    let _theme_watcher = resonate::gui::theme::start_theme_watcher(main_window.as_weak());
+    let _theme_watcher = cquifw::init_theme!(&main_window, "resonate-studio");
 
     // Thread-safe log store
     let logs_store: Arc<Mutex<Vec<LogItem>>> = Arc::new(Mutex::new(vec![LogItem {
@@ -115,28 +114,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     // Initial fetch of paired devices (supported headphones only, stably sorted)
                     refresh_devices_list(&weak_ui, &client).await;
 
-                    // Spawn a periodic polling task to ensure telemetry stays 100% in sync
-                    let client_poll = client.clone();
-                    let weak_poll = weak_ui.clone();
-                    let poll_handle = tokio::spawn(async move {
-                        loop {
-                            tokio::time::sleep(Duration::from_millis(1500)).await;
-                            if let Ok(status) = client_poll.get_status().await {
-                                update_ui_status(&weak_poll, &status);
-                            } else {
-                                break;
-                            }
-                        }
-                    });
-
                     // Subscribe to StateChanged signals
                     let mut last_telemetry_sig = String::new();
                     let mut last_dev_conn_state: Option<(bool, String)> = None;
                     if let Ok(mut stream) = client.subscribe_state_changed().await {
                         while let Some(msg) = stream.next().await {
-                            if let Ok((json_str,)) = msg.body().deserialize::<(String,)>() {
-                                if let Ok(status) = serde_json::from_str::<ResonateStatusDto>(&json_str) {
-                                    update_ui_status(&weak_ui, &status);
+                            if let Ok((json_str,)) = msg.body().deserialize::<(String,)>()
+                                && let Ok(status) = serde_json::from_str::<ResonateStatusDto>(&json_str)
+                            {
+                                update_ui_status(&weak_ui, &status);
 
                                     // Keep inventory and slots in sync without shifting list positions
                                     let current_conn_state = (status.connected, status.device_name.clone());
@@ -167,16 +153,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                         last_telemetry_sig = log_msg.clone();
                                         add_log(&weak_ui, &logs_store_bg, &log_msg, false);
                                     }
-                                }
                             }
                         }
                     }
 
-                    poll_handle.abort();
                     *client_clone.lock().await = None;
                 }
                 Err(e) => {
-                    let (is_act, status_str) = service::is_service_active();
+                    let (is_act, status_str) = service::is_service_active().await;
                     let _ = weak_ui.upgrade_in_event_loop(move |ui| {
                         ui.set_daemon_running(is_act);
                         ui.set_daemon_status(status_str.into());
@@ -206,11 +190,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         while let Some(cmd) = cmd_rx.recv().await {
             // Reconnect client on-demand if not already connected
             let mut client_res = client_cmd_clone.lock().await.clone();
-            if client_res.is_none() {
-                if let Ok(c) = ResonateDbusClient::connect().await {
-                    *client_cmd_clone.lock().await = Some(c.clone());
-                    client_res = Some(c);
-                }
+            if client_res.is_none()
+                && let Ok(c) = ResonateDbusClient::connect().await
+            {
+                *client_cmd_clone.lock().await = Some(c.clone());
+                client_res = Some(c);
             }
 
             match cmd {
@@ -511,7 +495,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 GuiCommand::StartDaemon => {
-                    let res = service::start_service();
+                    let res = service::start_service().await;
                     log_action(
                         &weak_ui_cmd,
                         &logs_store_cmd,
@@ -520,7 +504,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     );
                 }
                 GuiCommand::StopDaemon => {
-                    let res = service::stop_service();
+                    let res = service::stop_service().await;
                     log_action(
                         &weak_ui_cmd,
                         &logs_store_cmd,
@@ -529,7 +513,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     );
                 }
                 GuiCommand::RestartDaemon => {
-                    let res = service::restart_service();
+                    let res = service::restart_service().await;
                     log_action(
                         &weak_ui_cmd,
                         &logs_store_cmd,
@@ -769,10 +753,10 @@ async fn refresh_devices_list(weak: &slint::Weak<MainWindow>, client: &ResonateD
 
 /// Refreshes the Bowers & Wilkins multipoint slots from the D-Bus service.
 async fn refresh_multipoint_slots(weak: &slint::Weak<MainWindow>, client: &ResonateDbusClient) {
-    if let Ok((true, json_str)) = client.get_multipoint().await {
-        if let Ok(slots) =
+    if let Ok((true, json_str)) = client.get_multipoint().await
+        && let Ok(slots) =
             serde_json::from_str::<Vec<resonate::gui::dbus::BwMultipointDeviceDto>>(&json_str)
-        {
+    {
             let entries: Vec<DeviceEntry> = slots
                 .into_iter()
                 .map(|s| {
@@ -796,7 +780,6 @@ async fn refresh_multipoint_slots(weak: &slint::Weak<MainWindow>, client: &Reson
             });
             return;
         }
-    }
     let _ = weak.upgrade_in_event_loop(|ui| {
         let model = Rc::new(VecModel::<DeviceEntry>::default());
         ui.set_multipoint_slots(ModelRc::from(model));

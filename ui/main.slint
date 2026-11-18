@@ -1,4 +1,4 @@
-import { Theme } from "theme.slint";
+import { Theme, CqNavItem, CqStatusDot, CqCard } from "theme.slint";
 export { Theme }
 import { DashboardPage } from "pages/dashboard.slint";
 import { EqualizerPage } from "pages/equalizer.slint";
@@ -160,286 +160,46 @@ export component MainWindow inherits Window {
                         }
                     }
 
-                    // Navigation Menu Items
+                    // Navigation Menu Items using CqNavItem
                     VerticalLayout {
                         spacing: 6px;
 
-                        // Nav 0: Dashboard
-                        Rectangle {
-                            height: 44px;
-                            border-radius: Theme.radius_md;
-                            background: root.active_page == 0 ? Theme.bg_card : (touch0.has_hover ? Theme.bg_card_hover : #00000000);
-                            border-width: 1px;
-                            border-color: root.active_page == 0 ? Theme.accent : #00000000;
-
-                            HorizontalLayout {
-                                padding-left: 10px;
-                                padding-right: 12px;
-                                spacing: 10px;
-                                alignment: start;
-
-                                VerticalLayout {
-                                    alignment: center;
-
-                                    Rectangle {
-                                        width: 28px;
-                                        height: 28px;
-                                        border-radius: Theme.radius_sm;
-                                        background: root.active_page == 0 ? Theme.accent_subtle : (touch0.has_hover ? Theme.bg_input : transparent);
-                                        border-width: 1px;
-                                        border-color: root.active_page == 0 ? Theme.accent : Theme.border;
-
-                                        Image {
-                                            x: (parent.width - self.width) / 2;
-                                            y: (parent.height - self.height) / 2;
-                                            width: 16px;
-                                            height: 16px;
-                                            image-fit: contain;
-                                            source: @image-url("../assets/icons/headphone.svg");
-                                            colorize: root.active_page == 0 ? Theme.accent : Theme.text_muted;
-                                        }
-                                    }
-                                }
-
-                                VerticalLayout {
-                                    alignment: center;
-
-                                    Text {
-                                        text: "Dashboard";
-                                        color: root.active_page == 0 ? Theme.text_primary : Theme.text_secondary;
-                                        font-size: 12.5px;
-                                        font-weight: root.active_page == 0 ? 700 : 500;
-                                        overflow: elide;
-                                    }
-                                }
-                            }
-
-                            touch0 := TouchArea { clicked => { root.active_page = 0; } }
+                        CqNavItem {
+                            text: "Dashboard";
+                            active: root.active_page == 0;
+                            clicked => { root.active_page = 0; }
                         }
 
-                        // Nav 1: Equalizer
-                        Rectangle {
-                            height: 44px;
-                            border-radius: Theme.radius_md;
-                            background: root.active_page == 1 ? Theme.bg_card : (touch1.has_hover ? Theme.bg_card_hover : #00000000);
-                            border-width: 1px;
-                            border-color: root.active_page == 1 ? Theme.accent : #00000000;
-
-                            HorizontalLayout {
-                                padding-left: 10px;
-                                padding-right: 12px;
-                                spacing: 10px;
-                                alignment: start;
-
-                                VerticalLayout {
-                                    alignment: center;
-
-                                    Rectangle {
-                                        width: 28px;
-                                        height: 28px;
-                                        border-radius: Theme.radius_sm;
-                                        background: root.active_page == 1 ? Theme.accent_subtle : (touch1.has_hover ? Theme.bg_input : transparent);
-                                        border-width: 1px;
-                                        border-color: root.active_page == 1 ? Theme.accent : Theme.border;
-
-                                        Image {
-                                            x: (parent.width - self.width) / 2;
-                                            y: (parent.height - self.height) / 2;
-                                            width: 16px;
-                                            height: 16px;
-                                            image-fit: contain;
-                                            source: @image-url("../assets/icons/sliders.svg");
-                                            colorize: root.active_page == 1 ? Theme.accent : Theme.text_muted;
-                                        }
-                                    }
-                                }
-
-                                VerticalLayout {
-                                    alignment: center;
-
-                                    Text {
-                                        text: "Equalizer Studio";
-                                        color: root.active_page == 1 ? Theme.text_primary : Theme.text_secondary;
-                                        font-size: 12.5px;
-                                        font-weight: root.active_page == 1 ? 700 : 500;
-                                        overflow: elide;
-                                    }
-                                }
-                            }
-
-                            touch1 := TouchArea { clicked => { root.active_page = 1; } }
+                        CqNavItem {
+                            text: "Equalizer Studio";
+                            active: root.active_page == 1;
+                            clicked => { root.active_page = 1; }
                         }
 
-                        // Nav 2: Settings
-                        Rectangle {
-                            height: 44px;
-                            border-radius: Theme.radius_md;
-                            background: root.active_page == 2 ? Theme.bg_card : (touch2.has_hover ? Theme.bg_card_hover : #00000000);
-                            border-width: 1px;
-                            border-color: root.active_page == 2 ? Theme.accent : #00000000;
-
-                            HorizontalLayout {
-                                padding-left: 10px;
-                                padding-right: 12px;
-                                spacing: 10px;
-                                alignment: start;
-
-                                VerticalLayout {
-                                    alignment: center;
-
-                                    Rectangle {
-                                        width: 28px;
-                                        height: 28px;
-                                        border-radius: Theme.radius_sm;
-                                        background: root.active_page == 2 ? Theme.accent_subtle : (touch2.has_hover ? Theme.bg_input : transparent);
-                                        border-width: 1px;
-                                        border-color: root.active_page == 2 ? Theme.accent : Theme.border;
-
-                                        Image {
-                                            x: (parent.width - self.width) / 2;
-                                            y: (parent.height - self.height) / 2;
-                                            width: 16px;
-                                            height: 16px;
-                                            image-fit: contain;
-                                            source: @image-url("../assets/icons/settings.svg");
-                                            colorize: root.active_page == 2 ? Theme.accent : Theme.text_muted;
-                                        }
-                                    }
-                                }
-
-                                VerticalLayout {
-                                    alignment: center;
-
-                                    Text {
-                                        text: "Hardware Settings";
-                                        color: root.active_page == 2 ? Theme.text_primary : Theme.text_secondary;
-                                        font-size: 12.5px;
-                                        font-weight: root.active_page == 2 ? 700 : 500;
-                                        overflow: elide;
-                                    }
-                                }
-                            }
-
-                            touch2 := TouchArea { clicked => { root.active_page = 2; } }
+                        CqNavItem {
+                            text: "Hardware Settings";
+                            active: root.active_page == 2;
+                            clicked => { root.active_page = 2; }
                         }
 
-                        // Nav 3: Multipoint & Devices
-                        Rectangle {
-                            height: 44px;
-                            border-radius: Theme.radius_md;
-                            background: root.active_page == 3 ? Theme.bg_card : (touch3.has_hover ? Theme.bg_card_hover : #00000000);
-                            border-width: 1px;
-                            border-color: root.active_page == 3 ? Theme.accent : #00000000;
-
-                            HorizontalLayout {
-                                padding-left: 10px;
-                                padding-right: 12px;
-                                spacing: 10px;
-                                alignment: start;
-
-                                VerticalLayout {
-                                    alignment: center;
-
-                                    Rectangle {
-                                        width: 28px;
-                                        height: 28px;
-                                        border-radius: Theme.radius_sm;
-                                        background: root.active_page == 3 ? Theme.accent_subtle : (touch3.has_hover ? Theme.bg_input : transparent);
-                                        border-width: 1px;
-                                        border-color: root.active_page == 3 ? Theme.accent : Theme.border;
-
-                                        Image {
-                                            x: (parent.width - self.width) / 2;
-                                            y: (parent.height - self.height) / 2;
-                                            width: 16px;
-                                            height: 16px;
-                                            image-fit: contain;
-                                            source: @image-url("../assets/icons/bluetooth.svg");
-                                            colorize: root.active_page == 3 ? Theme.accent : Theme.text_muted;
-                                        }
-                                    }
-                                }
-
-                                VerticalLayout {
-                                    alignment: center;
-
-                                    Text {
-                                        text: "Devices & Multipoint";
-                                        color: root.active_page == 3 ? Theme.text_primary : Theme.text_secondary;
-                                        font-size: 12.5px;
-                                        font-weight: root.active_page == 3 ? 700 : 500;
-                                        overflow: elide;
-                                    }
-                                }
-                            }
-
-                            touch3 := TouchArea { clicked => { root.active_page = 3; } }
+                        CqNavItem {
+                            text: "Devices & Multipoint";
+                            active: root.active_page == 3;
+                            clicked => { root.active_page = 3; }
                         }
 
-                        // Nav 4: Diagnostics
-                        Rectangle {
-                            height: 44px;
-                            border-radius: Theme.radius_md;
-                            background: root.active_page == 4 ? Theme.bg_card : (touch4.has_hover ? Theme.bg_card_hover : #00000000);
-                            border-width: 1px;
-                            border-color: root.active_page == 4 ? Theme.accent : #00000000;
-
-                            HorizontalLayout {
-                                padding-left: 10px;
-                                padding-right: 12px;
-                                spacing: 10px;
-                                alignment: start;
-
-                                VerticalLayout {
-                                    alignment: center;
-
-                                    Rectangle {
-                                        width: 28px;
-                                        height: 28px;
-                                        border-radius: Theme.radius_sm;
-                                        background: root.active_page == 4 ? Theme.accent_subtle : (touch4.has_hover ? Theme.bg_input : transparent);
-                                        border-width: 1px;
-                                        border-color: root.active_page == 4 ? Theme.accent : Theme.border;
-
-                                        Image {
-                                            x: (parent.width - self.width) / 2;
-                                            y: (parent.height - self.height) / 2;
-                                            width: 16px;
-                                            height: 16px;
-                                            image-fit: contain;
-                                            source: @image-url("../assets/icons/activity.svg");
-                                            colorize: root.active_page == 4 ? Theme.accent : Theme.text_muted;
-                                        }
-                                    }
-                                }
-
-                                VerticalLayout {
-                                    alignment: center;
-
-                                    Text {
-                                        text: "Diagnostics";
-                                        color: root.active_page == 4 ? Theme.text_primary : Theme.text_secondary;
-                                        font-size: 12.5px;
-                                        font-weight: root.active_page == 4 ? 700 : 500;
-                                        overflow: elide;
-                                    }
-                                }
-                            }
-
-                            touch4 := TouchArea { clicked => { root.active_page = 4; } }
+                        CqNavItem {
+                            text: "Diagnostics";
+                            active: root.active_page == 4;
+                            clicked => { root.active_page = 4; }
                         }
                     }
                 }
 
                 // Bottom Sidebar: Status Card
-                Rectangle {
-                    background: Theme.bg_card;
-                    border-radius: Theme.radius_md;
-                    border-width: 1px;
-                    border-color: Theme.border;
-
+                CqCard {
                     VerticalLayout {
-                        padding: 12px;
+                        padding: Theme.spacing_md;
                         spacing: 8px;
 
                         HorizontalLayout {
@@ -448,11 +208,9 @@ export component MainWindow inherits Window {
 
                             VerticalLayout {
                                 alignment: center;
-                                Rectangle {
-                                    width: 8px;
-                                    height: 8px;
-                                    border-radius: 4px;
-                                    background: root.connected ? Theme.success : Theme.danger;
+                                CqStatusDot {
+                                    dot_color: root.connected ? Theme.success : Theme.danger;
+                                    size: 8px;
                                 }
                             }
 

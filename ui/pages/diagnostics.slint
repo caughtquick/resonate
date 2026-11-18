@@ -1,4 +1,4 @@
-import { Theme } from "../theme.slint";
+import { Theme, CqCard, CqButton, CqPillButton, CqStatusPill, CqSectionHeader } from "../theme.slint";
 import { ScrollView } from "std-widgets.slint";
 
 export struct LogItem {
@@ -43,12 +43,7 @@ export component DiagnosticsPage inherits ScrollView {
         }
 
         // Service Control Card
-        Rectangle {
-            background: Theme.bg_card;
-            border-radius: Theme.radius_md;
-            border-width: 1px;
-            border-color: Theme.border;
-
+        CqCard {
             VerticalLayout {
                 padding: 20px;
                 spacing: 16px;
@@ -67,9 +62,9 @@ export component DiagnosticsPage inherits ScrollView {
                                 width: 44px;
                                 height: 44px;
                                 border-radius: Theme.radius_md;
-                                background: root.daemon_running ? #b8bb2622 : #fb493422;
+                                background: root.daemon_running ? Theme.icon_bg_green : Theme.icon_bg_red;
                                 border-width: 1px;
-                                border-color: root.daemon_running ? #b8bb2655 : #fb493455;
+                                border-color: root.daemon_running ? Theme.success : Theme.danger;
 
                                 Image {
                                     x: (parent.width - self.width) / 2;
@@ -97,23 +92,11 @@ export component DiagnosticsPage inherits ScrollView {
                                     font-weight: 600;
                                 }
 
-                                Rectangle {
-                                    border-radius: Theme.radius_pill;
-                                    background: root.daemon_running ? #b8bb2622 : #fb493422;
-                                    height: 20px;
-
-                                    HorizontalLayout {
-                                        padding-left: 8px;
-                                        padding-right: 8px;
-
-                                        Text {
-                                            text: root.daemon_status;
-                                            color: root.daemon_running ? Theme.success : Theme.danger;
-                                            font-size: 11px;
-                                            font-weight: 600;
-                                            vertical-alignment: center;
-                                        }
-                                    }
+                                CqStatusPill {
+                                    text: root.daemon_status;
+                                    dot_color: root.daemon_running ? Theme.success : Theme.danger;
+                                    pill_bg: root.daemon_running ? Theme.icon_bg_green : Theme.icon_bg_red;
+                                    pill_border: root.daemon_running ? Theme.success : Theme.danger;
                                 }
                             }
 
@@ -130,76 +113,22 @@ export component DiagnosticsPage inherits ScrollView {
                         spacing: 10px;
                         alignment: center;
 
-                        if !root.daemon_running : Rectangle {
-                            border-radius: Theme.radius_md;
-                            background: Theme.success;
-                            height: 34px;
-
-                            HorizontalLayout {
-                                padding-left: 14px;
-                                padding-right: 14px;
-
-                                Text {
-                                    text: "Start Daemon";
-                                    color: #1d2021;
-                                    font-size: 12px;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
-                                }
-                            }
-
-                            TouchArea { clicked => { root.start_daemon(); } }
+                        if !root.daemon_running : CqButton {
+                            text: "Start Daemon";
+                            variant: "success";
+                            clicked => { root.start_daemon(); }
                         }
 
-                        if root.daemon_running : Rectangle {
-                            border-radius: Theme.radius_md;
-                            background: touch_restart.has_hover ? Theme.bg_card_hover : Theme.bg_input;
-                            border-width: 1px;
-                            border-color: touch_restart.has_hover ? Theme.text_secondary : Theme.border;
-                            height: 34px;
-
-                            animate background { duration: 150ms; }
-                            animate border-color { duration: 150ms; }
-
-                            HorizontalLayout {
-                                padding-left: 14px;
-                                padding-right: 14px;
-
-                                Text {
-                                    text: "Restart";
-                                    color: Theme.text_primary;
-                                    font-size: 12px;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
-                                }
-                            }
-
-                            touch_restart := TouchArea { clicked => { root.restart_daemon(); } }
+                        if root.daemon_running : CqButton {
+                            text: "Restart";
+                            variant: "secondary";
+                            clicked => { root.restart_daemon(); }
                         }
 
-                        if root.daemon_running : Rectangle {
-                            border-radius: Theme.radius_md;
-                            background: touch_stop.has_hover ? #fb4934 : #fb493422;
-                            border-width: 1px;
-                            border-color: Theme.danger;
-                            height: 34px;
-
-                            animate background { duration: 150ms; }
-
-                            HorizontalLayout {
-                                padding-left: 14px;
-                                padding-right: 14px;
-
-                                Text {
-                                    text: "Stop";
-                                    color: touch_stop.has_hover ? Theme.bg_darkest : Theme.danger;
-                                    font-size: 12px;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
-                                }
-                            }
-
-                            touch_stop := TouchArea { clicked => { root.stop_daemon(); } }
+                        if root.daemon_running : CqButton {
+                            text: "Stop";
+                            variant: "danger";
+                            clicked => { root.stop_daemon(); }
                         }
                     }
                 }
@@ -213,35 +142,14 @@ export component DiagnosticsPage inherits ScrollView {
             HorizontalLayout {
                 alignment: space-between;
 
-                Text {
-                    text: "REAL-TIME TELEMETRY EVENT STREAM";
-                    color: Theme.text_muted;
-                    font-size: 11px;
-                    font-weight: 700;
-                    letter-spacing: 1px;
+                CqSectionHeader {
+                    title: "REAL-TIME TELEMETRY EVENT STREAM";
                 }
 
-                Rectangle {
-                    border-radius: Theme.radius_sm;
-                    background: touch_clear.has_hover ? Theme.bg_card_hover : Theme.bg_input;
-                    border-width: 1px;
-                    border-color: Theme.border;
-                    height: 24px;
-
-                    HorizontalLayout {
-                        padding-left: 10px;
-                        padding-right: 10px;
-
-                        Text {
-                            text: "Clear Log";
-                            color: touch_clear.has_hover ? Theme.text_primary : Theme.text_muted;
-                            font-size: 11px;
-                            font-weight: 600;
-                            vertical-alignment: center;
-                        }
-                    }
-
-                    touch_clear := TouchArea { clicked => { root.clear_logs(); } }
+                CqPillButton {
+                    text: "Clear Log";
+                    variant: "subtle";
+                    clicked => { root.clear_logs(); }
                 }
             }
 

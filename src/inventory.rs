@@ -256,7 +256,7 @@ mod tests {
 
     #[test]
     fn test_device_sorting_is_stable_and_does_not_bounce_on_connection() {
-        let mut devices = vec![
+        let mut devices = [
             PairedDevice {
                 address: "BB:BB:BB:BB:BB:BB".to_string(),
                 name: "Zebra Headphone".to_string(),

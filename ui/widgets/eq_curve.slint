@@ -1,5 +1,4 @@
-import { Theme } from "../theme.slint";
-import { Slider } from "std-widgets.slint";
+import { Theme, CqSlider, CqPillButton } from "../theme.slint";
 
 export component EqualizerStudio inherits Rectangle {
     in-out property <float> bass_db: 0.0;
@@ -104,7 +103,7 @@ export component EqualizerStudio inherits Rectangle {
                     }
                 }
 
-                Slider {
+                CqSlider {
                     minimum: -6.0;
                     maximum: 6.0;
                     value <=> root.bass_db;
@@ -134,7 +133,7 @@ export component EqualizerStudio inherits Rectangle {
                     }
                 }
 
-                Slider {
+                CqSlider {
                     minimum: -6.0;
                     maximum: 6.0;
                     value <=> root.treble_db;
@@ -146,116 +145,48 @@ export component EqualizerStudio inherits Rectangle {
             }
         }
 
-        // Preset Pills
+        // Preset Pills using CqPillButton
         HorizontalLayout {
             spacing: 10px;
             alignment: center;
 
-            Rectangle {
-                border-radius: Theme.radius_pill;
-                background: Theme.bg_input;
-                border-width: 1px;
-                border-color: Theme.border;
-                height: 32px;
-
-                HorizontalLayout {
-                    padding-left: 14px;
-                    padding-right: 14px;
-                    Text {
-                        text: "Flat (Reset)";
-                        color: Theme.text_secondary;
-                        font-size: 12px;
-                        vertical-alignment: center;
-                    }
-                }
-
-                TouchArea {
-                    clicked => {
-                        root.bass_db = 0.0;
-                        root.treble_db = 0.0;
-                        root.preset_applied("flat");
-                    }
+            CqPillButton {
+                text: "Flat (Reset)";
+                variant: "subtle";
+                clicked => {
+                    root.bass_db = 0.0;
+                    root.treble_db = 0.0;
+                    root.preset_applied("flat");
                 }
             }
 
-            Rectangle {
-                border-radius: Theme.radius_pill;
-                background: Theme.bg_input;
-                border-width: 1px;
-                border-color: Theme.border;
-                height: 32px;
-
-                HorizontalLayout {
-                    padding-left: 14px;
-                    padding-right: 14px;
-                    Text {
-                        text: "Bass Boost (+4 dB)";
-                        color: Theme.text_secondary;
-                        font-size: 12px;
-                        vertical-alignment: center;
-                    }
-                }
-
-                TouchArea {
-                    clicked => {
-                        root.bass_db = 4.0;
-                        root.treble_db = 0.0;
-                        root.preset_applied("bass_boost");
-                    }
+            CqPillButton {
+                text: "Bass Boost (+4 dB)";
+                variant: "subtle";
+                clicked => {
+                    root.bass_db = 4.0;
+                    root.treble_db = 0.0;
+                    root.preset_applied("bass_boost");
                 }
             }
 
-            Rectangle {
-                border-radius: Theme.radius_pill;
-                background: Theme.bg_input;
-                border-width: 1px;
-                border-color: Theme.border;
-                height: 32px;
-
-                HorizontalLayout {
-                    padding-left: 14px;
-                    padding-right: 14px;
-                    Text {
-                        text: "Vocal (+1 / +3 dB)";
-                        color: Theme.text_secondary;
-                        font-size: 12px;
-                        vertical-alignment: center;
-                    }
-                }
-
-                TouchArea {
-                    clicked => {
-                        root.bass_db = 1.0;
-                        root.treble_db = 3.0;
-                        root.preset_applied("vocal");
-                    }
+            CqPillButton {
+                text: "Vocal (+1 / +3 dB)";
+                variant: "subtle";
+                clicked => {
+                    root.bass_db = 1.0;
+                    root.treble_db = 3.0;
+                    root.preset_applied("vocal");
                 }
             }
 
-            Rectangle {
-                border-radius: Theme.radius_pill;
-                background: Theme.bg_input;
-                border-width: 1px;
-                border-color: Theme.border;
-                height: 32px;
-
-                HorizontalLayout {
-                    padding-left: 14px;
-                    padding-right: 14px;
-                    Text {
-                        text: "Treble Boost (+4 dB)";
-                        color: Theme.text_secondary;
-                        font-size: 12px;
-                        vertical-alignment: center;
-                    }
-                }
-
-                TouchArea {
-                    clicked => {
-                        root.bass_db = 0.0;
-                        root.treble_db = 4.0;
-                        root.preset_applied("treble_boost");
-                    }
+            CqPillButton {
+                text: "Treble Boost (+4 dB)";
+                variant: "subtle";
+                clicked => {
+                    root.bass_db = 0.0;
+                    root.treble_db = 4.0;
+                    root.preset_applied("treble_boost");
                 }
             }
         }

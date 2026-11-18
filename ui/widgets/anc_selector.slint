@@ -7,7 +7,7 @@ export component AncModeCard inherits Rectangle {
     in property <bool> is_active: false;
     callback clicked();
 
-    background: is_active ? #302f2d : (touch.has_hover ? Theme.bg_card_hover : Theme.bg_card);
+    background: is_active ? Theme.bg_card_active : (touch.has_hover ? Theme.bg_card_hover : Theme.bg_card);
     border-radius: Theme.radius_md;
     border-width: is_active ? 1.5px : 1px;
     border-color: is_active ? Theme.accent : Theme.border;

@@ -1,54 +1,114 @@
-export global Theme {
-    // Font settings
-    in-out property <string> font_family: "JetBrainsMono Nerd Font";
+//! CaughtQuick UI Framework (cquifw) - Unified Slint Theme Global
+//! Provides standardized surfaces, accents, typography, spacing, and geometry tokens
+//! shared across desktop utilities (resonate-studio, cqbtm, cqicshell companion apps).
 
-    // Primary background layers (Warm neutral dark / Gruvbox soft charcoal)
-    in-out property <color> bg_darkest: #161616;      // Hard dark background
-    in-out property <color> bg_sidebar: #1d1c1a;      // Sidebar deep warm charcoal
-    in-out property <color> bg_main: #242424;         // Main canvas soft charcoal
+export global Theme {
+    // Typography
+    in-out property <string> font_family: "JetBrainsMono Nerd Font";
+    in-out property <string> font_family_mono: "JetBrainsMono Nerd Font";
+
+    // Surface & Background Layers (Warm dark / neutral / cqicshell surfaces)
+    in-out property <color> bg_darkest: #161616;      // Hard canvas background
+    in-out property <color> bg_sidebar: #1d1c1a;      // Navigation rail / sidebar
+    in-out property <color> bg_bar: #1d1c1a;          // Bar background alias
+    in-out property <color> bg_main: #242424;         // Content container / workspace
+    in-out property <color> bg_applet: #242424;       // Applet canvas alias
     in-out property <color> bg_card: #282828;         // Card container
-    in-out property <color> bg_tile: #302f2d;         // Inner tile / well
+    in-out property <color> bg_tile: #302f2d;         // Inner well / inset tile
     in-out property <color> bg_card_hover: #32302f;   // Card hovered
     in-out property <color> bg_card_active: #3c3836;  // Card pressed/active
-    in-out property <color> bg_input: #1c1c1c;        // Input / inner wells
-    in-out property <color> bg_pill: #3c3836;         // Pill badge background
+    in-out property <color> bg_input: #1c1c1c;        // Form controls / search inputs
+    in-out property <color> bg_pill: #3c3836;         // Standard pill / badge
+    in-out property <color> bg_pill_hover: #4a4542;   // Pill badge hovered
 
-    // Accent colors (Warm amber / orange / gold, NOT blue)
-    in-out property <color> accent: #fabd2f;          // Warm Gold/Amber
-    in-out property <color> accent_hover: #fbf1c7;    // Light Cream
-    in-out property <color> accent_subtle: #fabd2f22; // 13% opacity amber
-    in-out property <color> accent_orange: #fe8019;   // Warm Orange
-    in-out property <color> accent_purple: #d3869b;   // Mauve / Purple (Bluetooth)
+    // Primary Brand Accent
+    in-out property <color> accent: #fabd2f;          // Primary accent (e.g. Amber/Gold or Lavender)
+    in-out property <color> accent_hover: #fbf1c7;    // Brighter hover state
+    in-out property <color> accent_subtle: #fabd2f22; // 13% opacity wash
+
+    // Named Semantic Accents
+    in-out property <color> accent_bluetooth: #b4befe;// Bluetooth lavender
+    in-out property <color> accent_blue: #83a598;     // Blue
+    in-out property <color> accent_green: #b8bb26;    // Green
+    in-out property <color> accent_red: #fb4934;      // Red / Error
+    in-out property <color> accent_yellow: #fabd2f;   // Yellow / Warning
+    in-out property <color> accent_orange: #fe8019;   // Orange / Alert
+    in-out property <color> accent_purple: #d3869b;   // Mauve / Purple
+    in-out property <color> accent_mauve: #d3869b;    // Mauve alias
     in-out property <color> accent_aqua: #8ec07c;     // Aqua / Teal
-    in-out property <color> accent_blue: #83a598;     // Muted Blue
+    in-out property <color> accent_teal: #8ec07c;     // Teal alias
 
-    // Tile icon backgrounds (translucent)
+    // Domain Specific Accents (cqicshell modules)
+    in-out property <color> accent_workspaces: #d3869b;
+    in-out property <color> accent_mpris: #fabd2f;
+    in-out property <color> accent_system: #fe8019;
+    in-out property <color> accent_audio: #8ec07c;
+    in-out property <color> accent_battery: #b8bb26;
+
+    // Status Colors
+    in-out property <color> success: #b8bb26;         // Connected, charging, active
+    in-out property <color> warning: #fabd2f;         // Degraded, pairing, low battery
+    in-out property <color> danger: #fb4934;          // Disconnected, error, critical
+    in-out property <color> info: #8ec07c;            // Telemetry, info toast
+
+    // Translucent Icon Tint Boxes (15% opacity accents)
     in-out property <color> icon_bg_amber: #fabd2f26;
+    in-out property <color> icon_bg_yellow: root.icon_bg_amber;
     in-out property <color> icon_bg_green: #b8bb2626;
     in-out property <color> icon_bg_purple: #d3869b26;
+    in-out property <color> icon_bg_mauve: root.icon_bg_purple;
     in-out property <color> icon_bg_aqua: #8ec07c26;
     in-out property <color> icon_bg_orange: #fe801926;
+    in-out property <color> icon_bg_bluetooth: #b4befe26;
+    in-out property <color> icon_bg_red: #fb493426;
     in-out property <color> icon_bg_neutral: #50494540;
 
-    // Status colors
-    in-out property <color> success: #b8bb26;         // Gruvbox Green (Charging / Connected)
-    in-out property <color> warning: #fabd2f;         // Gruvbox Yellow/Amber
-    in-out property <color> danger: #fb4934;          // Gruvbox Red
-    in-out property <color> info: #8ec07c;            // Gruvbox Aqua
-
-    // Typography & Text (Warm off-white & grays)
-    in-out property <color> text_primary: #ebdbb2;    // Light Cream
-    in-out property <color> text_secondary: #bdae93;  // Warm Gray
-    in-out property <color> text_muted: #7c6f64;      // Muted Gray
-    in-out property <color> text_disabled: #504945;   // Disabled
+    // Typography & Text
+    in-out property <color> text_primary: #ebdbb2;    // High-contrast primary text
+    in-out property <color> text_secondary: #bdae93;  // Subtext / captions
+    in-out property <color> text_muted: #7c6f64;      // Hints / timestamps / unselected
+    in-out property <color> text_disabled: #504945;   // Inactive controls
 
     // Borders & Dividers
-    in-out property <color> border: #3a3836;          // Subtle card border
-    in-out property <color> border_light: #504945;    // Highlight border
+    in-out property <color> border: #3a3836;          // Standard subtle border
+    in-out property <color> border_light: #504945;    // Highlight / card border
+    in-out property <color> border_subtle: #2d2b29;   // Recessed divider
+    in-out property <color> border_highlight: #504945;// Hovered border
+    in-out property <color> border_active: #fabd2f88; // Focused / active ring
 
-    // Standard border radii
+    // Standard Geometry Radii
+    out property <length> radius_xs: 4px;
     out property <length> radius_sm: 6px;
     out property <length> radius_md: 10px;
     out property <length> radius_lg: 14px;
+    out property <length> radius_xl: 20px;
     out property <length> radius_pill: 9999px;
+
+    // Standard Spacing Units
+    out property <length> spacing_xs: 4px;
+    out property <length> spacing_sm: 8px;
+    out property <length> spacing_md: 12px;
+    out property <length> spacing_lg: 16px;
+    out property <length> spacing_xl: 24px;
+    out property <length> spacing_2xl: 32px;
+
+    // Standard Control Heights
+    out property <length> height_sm: 28px;
+    out property <length> height_md: 36px;
+    out property <length> height_lg: 44px;
+    out property <length> height_row: 60px;
+}
+
+export global CqTheme {
+    in-out property <string> font_family <=> Theme.font_family;
+    in-out property <color> bg_darkest <=> Theme.bg_darkest;
+    in-out property <color> bg_sidebar <=> Theme.bg_sidebar;
+    in-out property <color> bg_main <=> Theme.bg_main;
+    in-out property <color> bg_card <=> Theme.bg_card;
+    in-out property <color> bg_input <=> Theme.bg_input;
+    in-out property <color> bg_pill <=> Theme.bg_pill;
+    in-out property <color> accent <=> Theme.accent;
+    in-out property <color> text_primary <=> Theme.text_primary;
+    in-out property <color> text_secondary <=> Theme.text_secondary;
+    in-out property <color> border <=> Theme.border;
 }

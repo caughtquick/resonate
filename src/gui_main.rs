@@ -55,10 +55,10 @@ enum GuiCommand {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let main_window = MainWindow::new()?;
 
-    // Initialize and watch user theme from ~/.config/resonate-studio/config.toml
-    let studio_config = resonate::gui::theme::ensure_config_file();
-    resonate::gui::theme::apply_theme_to_ui(&main_window, &studio_config);
-    resonate::gui::theme::start_theme_watcher(main_window.as_weak());
+    // Initialize and watch hierarchical user theme from ~/.config/cquifw and ~/.config/resonate-studio
+    let _studio_config = resonate::gui::theme::ensure_config_file();
+    resonate::gui::theme::apply_theme_to_ui(&main_window);
+    let _theme_watcher = resonate::gui::theme::start_theme_watcher(main_window.as_weak());
 
     // Thread-safe log store
     let logs_store: Arc<Mutex<Vec<LogItem>>> = Arc::new(Mutex::new(vec![LogItem {
@@ -112,28 +112,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
 
-                    // Initial fetch of paired devices (supported headphones only)
-                    if let Ok(devs) = client.list_devices().await {
-                        let dev_entries: Vec<DeviceEntry> = devs
-                            .into_iter()
-                            .filter(|d| d.is_supported())
-                            .map(|d| {
-                                let vendor = d.vendor_display().into();
-                                DeviceEntry {
-                                    name: d.name.into(),
-                                    address: d.address.into(),
-                                    vendor,
-                                    connected: d.connected,
-                                    is_multipoint: false,
-                                }
-                            })
-                            .collect();
-
-                        let _ = weak_ui.upgrade_in_event_loop(move |ui| {
-                            let model = Rc::new(VecModel::from(dev_entries));
-                            ui.set_devices(ModelRc::from(model));
-                        });
-                    }
+                    // Initial fetch of paired devices (supported headphones only, stably sorted)
+                    refresh_devices_list(&weak_ui, &client).await;
 
                     // Spawn a periodic polling task to ensure telemetry stays 100% in sync
                     let client_poll = client.clone();
@@ -151,11 +131,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
                     // Subscribe to StateChanged signals
                     let mut last_telemetry_sig = String::new();
+                    let mut last_dev_conn_state: Option<(bool, String)> = None;
                     if let Ok(mut stream) = client.subscribe_state_changed().await {
                         while let Some(msg) = stream.next().await {
                             if let Ok((json_str,)) = msg.body().deserialize::<(String,)>() {
                                 if let Ok(status) = serde_json::from_str::<ResonateStatusDto>(&json_str) {
                                     update_ui_status(&weak_ui, &status);
+
+                                    // Keep inventory and slots in sync without shifting list positions
+                                    let current_conn_state = (status.connected, status.device_name.clone());
+                                    if last_dev_conn_state.as_ref() != Some(&current_conn_state) {
+                                        last_dev_conn_state = Some(current_conn_state);
+                                        refresh_devices_list(&weak_ui, &client).await;
+                                        if status.vendor == "Bowers & Wilkins" {
+                                            refresh_multipoint_slots(&weak_ui, &client).await;
+                                        }
+                                    }
 
                                     let dev_name = if status.device_name.is_empty() {
                                         "Device".to_string()
@@ -469,27 +460,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 refresh_multipoint_slots(&weak_ui_cmd, c).await;
                             }
                         }
-                        if let Ok(devs) = c.list_devices().await {
-                            let dev_entries: Vec<DeviceEntry> = devs
-                                .into_iter()
-                                .filter(|d| d.is_supported())
-                                .map(|d| {
-                                    let vendor = d.vendor_display().into();
-                                    DeviceEntry {
-                                        name: d.name.into(),
-                                        address: d.address.into(),
-                                        vendor,
-                                        connected: d.connected,
-                                        is_multipoint: false,
-                                    }
-                                })
-                                .collect();
-
-                            let _ = weak_ui_cmd.upgrade_in_event_loop(move |ui| {
-                                let model = Rc::new(VecModel::from(dev_entries));
-                                ui.set_devices(ModelRc::from(model));
-                            });
-                        }
+                        refresh_devices_list(&weak_ui_cmd, c).await;
                     }
                 }
                 GuiCommand::DisconnectDevice => {
@@ -504,27 +475,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         if let Ok(status) = c.get_status().await {
                             update_ui_status(&weak_ui_cmd, &status);
                         }
-                        if let Ok(devs) = c.list_devices().await {
-                            let dev_entries: Vec<DeviceEntry> = devs
-                                .into_iter()
-                                .filter(|d| d.is_supported())
-                                .map(|d| {
-                                    let vendor = d.vendor_display().into();
-                                    DeviceEntry {
-                                        name: d.name.into(),
-                                        address: d.address.into(),
-                                        vendor,
-                                        connected: d.connected,
-                                        is_multipoint: false,
-                                    }
-                                })
-                                .collect();
-
-                            let _ = weak_ui_cmd.upgrade_in_event_loop(move |ui| {
-                                let model = Rc::new(VecModel::from(dev_entries));
-                                ui.set_devices(ModelRc::from(model));
-                            });
-                        }
+                        refresh_devices_list(&weak_ui_cmd, c).await;
                     }
                 }
                 GuiCommand::ConnectMultipoint(target) => {
@@ -555,27 +506,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 GuiCommand::RefreshDevices => {
                     if let Some(c) = client_res.as_ref() {
-                        if let Ok(devs) = c.list_devices().await {
-                            let dev_entries: Vec<DeviceEntry> = devs
-                                .into_iter()
-                                .filter(|d| d.is_supported())
-                                .map(|d| {
-                                    let vendor = d.vendor_display().into();
-                                    DeviceEntry {
-                                        name: d.name.into(),
-                                        address: d.address.into(),
-                                        vendor,
-                                        connected: d.connected,
-                                        is_multipoint: false,
-                                    }
-                                })
-                                .collect();
-
-                            let _ = weak_ui_cmd.upgrade_in_event_loop(move |ui| {
-                                let model = Rc::new(VecModel::from(dev_entries));
-                                ui.set_devices(ModelRc::from(model));
-                            });
-                        }
+                        refresh_devices_list(&weak_ui_cmd, c).await;
                         refresh_multipoint_slots(&weak_ui_cmd, c).await;
                     }
                 }
@@ -809,6 +740,31 @@ fn update_ui_status(weak: &slint::Weak<MainWindow>, s: &ResonateStatusDto) {
         ui.set_one_bud_anc(status_clone.one_bud_anc);
         ui.set_ear_detection(status_clone.ear_detection);
     });
+}
+
+/// Refreshes the paired devices inventory from the D-Bus service, maintaining stable ordering.
+async fn refresh_devices_list(weak: &slint::Weak<MainWindow>, client: &ResonateDbusClient) {
+    if let Ok(devs) = client.list_devices().await {
+        let dev_entries: Vec<DeviceEntry> = devs
+            .into_iter()
+            .filter(|d| d.is_supported())
+            .map(|d| {
+                let vendor = d.vendor_display().into();
+                DeviceEntry {
+                    name: d.name.into(),
+                    address: d.address.into(),
+                    vendor,
+                    connected: d.connected,
+                    is_multipoint: false,
+                }
+            })
+            .collect();
+
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            let model = Rc::new(VecModel::from(dev_entries));
+            ui.set_devices(ModelRc::from(model));
+        });
+    }
 }
 
 /// Refreshes the Bowers & Wilkins multipoint slots from the D-Bus service.

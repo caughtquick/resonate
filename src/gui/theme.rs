@@ -8,7 +8,6 @@ use serde::Deserialize;
 use slint::ComponentHandle;
 use std::fs;
 use std::path::PathBuf;
-use std::time::Duration;
 
 use super::{MainWindow, Theme};
 
@@ -19,13 +18,16 @@ pub struct StudioConfig {
     pub appearance: AppearanceConfig,
 }
 
-/// Applies the given configuration palette to the Slint Theme global.
-pub fn apply_theme_to_ui(window: &MainWindow, config: &StudioConfig) {
-    let mut palette = Palette::from_preset(&config.appearance.theme_preset);
-    palette.apply_overrides(&config.appearance);
+/// Applies the hierarchical theme palette (global ~/.config/cquifw/theme.toml + app overrides) to UI.
+pub fn apply_theme_to_ui(window: &MainWindow) {
+    let palette = cquifw::theme::resolve_theme("resonate-studio");
+    apply_palette_to_ui(window, &palette);
+}
 
+/// Applies a resolved Palette directly to the Slint Theme global.
+pub fn apply_palette_to_ui(window: &MainWindow, palette: &Palette) {
     let theme = window.global::<Theme>();
-    cquifw::apply_theme_fields!(&theme, &palette);
+    cquifw::apply_theme_fields!(&theme, palette);
 }
 
 /// Resolves the absolute path to `~/.config/resonate-studio/config.toml`.
@@ -34,53 +36,30 @@ pub fn config_path() -> PathBuf {
 }
 
 const DEFAULT_CONFIG_TOML: &str = r##"# ==============================================================================
-# Resonate Studio Theme Configuration
+# Resonate Studio Application Overrides
 # File: ~/.config/resonate-studio/config.toml
 # ==============================================================================
-# Live reloaded: Edits to this file take effect immediately without restarting!
+# Base theming is configured centrally in ~/.config/cquifw/theme.toml.
+# This file is strictly for application-specific overrides for Resonate Studio.
+# Live reloaded: Edits to this file or ~/.config/cquifw/theme.toml take effect immediately!
 
 [appearance]
-# Available theme presets:
-#   "gruvbox_dark_soft" (Default - warm charcoal & amber)
-#   "catppuccin_mocha"   (Modern mauve, teal & deep navy)
-#   "tokyo_night"        (Vibrant blue, cyan & storm dark)
-#   "nord"               (Crisp arctic frost & slate)
-#   "dracula"            (Gothic purple, pink & dark graphite)
-#   "generic_dark"       (Clean zinc dark mode & sky blue)
-theme_preset = "gruvbox_dark_soft"
+# Optional preset override (leave commented to inherit global ~/.config/cquifw theme):
+# theme_preset = "catppuccin_mocha"
 
-# Font family applied across all studio labels, telemetry, and cards
-font_family = "JetBrainsMono Nerd Font"
+# Optional app-specific color overrides:
+# [appearance.colors]
+# bg_main = "#1e1e2e"
 
-# Surface & background color overrides (Hex: #RRGGBB or #RRGGBBAA)
-# Supports native names as well as cqicshell bar/card keys!
-[appearance.colors]
-# bg_sidebar = "#1d1c1a"
-# bg_main = "#242424"
-# bg_card = "#282828"
-# bg_tile = "#302f2d"
-# bg_card_hover = "#32302f"
-# bg_input = "#1c1c1c"
-# border = "#3a3836"
-# text_primary = "#ebdbb2"
-# text_secondary = "#bdae93"
-# text_muted = "#7c6f64"
-
-# Accent & status color overrides
-# Supports native names as well as cqicshell cluster keys!
-[appearance.accents]
-# primary = "#fabd2f"       # Main studio accent & active rings
-# bluetooth = "#d3869b"     # Multipoint & device icons
-# battery = "#b8bb26"       # Battery levels & charging state
-# audio = "#83a598"         # Equalizer bars & headphone details
-# media = "#fe8019"         # Smart auto-pause tile
-# danger = "#fb4934"        # Disconnected state & errors
-# success = "#b8bb26"       # Connected state & confirmations
+# Optional app-specific accent overrides:
+# [appearance.accents]
+# primary = "#b4befe"
 "##;
 
-/// Ensures `~/.config/resonate-studio/config.toml` exists with default contents.
-/// If it exists, parses and returns the configuration; otherwise creates it and returns default.
+/// Ensures both `~/.config/cquifw/theme.toml` and `~/.config/resonate-studio/config.toml` exist.
 pub fn ensure_config_file() -> StudioConfig {
+    let _ = cquifw::theme::ensure_global_theme_file();
+
     let path = config_path();
     if !path.exists() {
         if let Some(parent) = path.parent() {
@@ -99,20 +78,14 @@ pub fn ensure_config_file() -> StudioConfig {
     }
 }
 
-/// Spawns a background thread that monitors `config.toml` modification time every 600ms.
-/// When changes occur, it invokes `apply_theme_to_ui` on the main thread via Slint's event loop.
-pub fn start_theme_watcher(weak_ui: slint::Weak<MainWindow>) {
-    let path = config_path();
-
-    cquifw::theme::ConfigWatcher::watch(path.clone(), Duration::from_millis(600), move || {
-        if let Ok(content) = fs::read_to_string(&path) {
-            if let Ok(config) = toml::from_str::<StudioConfig>(&content) {
-                let _ = weak_ui.upgrade_in_event_loop(move |ui| {
-                    apply_theme_to_ui(&ui, &config);
-                });
-            }
-        }
-    });
+/// Spawns a background thread monitoring both global cquifw theme and app overrides.
+/// When changes occur, it invokes `apply_palette_to_ui` on the main thread via Slint's event loop.
+pub fn start_theme_watcher(weak_ui: slint::Weak<MainWindow>) -> cquifw::theme::ConfigWatcher {
+    cquifw::theme::start_hierarchical_theme_watcher("resonate-studio", move |palette| {
+        let _ = weak_ui.upgrade_in_event_loop(move |ui| {
+            apply_palette_to_ui(&ui, &palette);
+        });
+    })
 }
 
 #[cfg(test)]
@@ -168,10 +141,10 @@ mod tests {
         "##;
 
         let config: StudioConfig = toml::from_str(toml_str).expect("Valid toml");
-        assert_eq!(config.appearance.theme_preset, "tokyo_night");
-        assert_eq!(config.appearance.font_family, "FiraCode Nerd Font");
+        assert_eq!(config.appearance.preset_or_default(), "tokyo_night");
+        assert_eq!(config.appearance.font_or_default(), "FiraCode Nerd Font");
 
-        let mut palette = Palette::from_preset(&config.appearance.theme_preset);
+        let mut palette = Palette::from_preset(config.appearance.preset_or_default());
         palette.apply_overrides(&config.appearance);
 
         assert_eq!(palette.font_family, "FiraCode Nerd Font");

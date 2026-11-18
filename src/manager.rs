@@ -1664,17 +1664,17 @@ impl DeviceManager {
                                                                         .await;
                                                                 if let Some(pos) =
                                                                     list.iter().position(|d| {
-                                                                        !d.address.is_empty()
+                                                                        (!d.address.is_empty()
                                                                             && d.address
                                                                                 != "00:00:00:00:00:00"
                                                                             && d.address
-                                                                                == dev.address
+                                                                                == dev.address)
+                                                                            || d.id == dev.id
                                                                     })
                                                                 {
                                                                     dev.id = list[pos].id;
                                                                     list[pos] = dev;
                                                                 } else {
-                                                                    dev.id = list.len();
                                                                     list.push(dev);
                                                                 }
                                                                 list.sort_by_key(|d| d.id);
@@ -1832,7 +1832,15 @@ impl DeviceManager {
             };
 
             let current_addr = self.active_address.read().await.clone();
-            let connected_device = devices.iter().find(|d| d.connected && d.is_supported());
+            let connected_device = if let Some(ref addr) = current_addr {
+                // If our active session device is still connected, maintain it to avoid bouncing
+                devices
+                    .iter()
+                    .find(|d| d.connected && d.is_supported() && &d.address == addr)
+                    .or_else(|| devices.iter().find(|d| d.connected && d.is_supported()))
+            } else {
+                devices.iter().find(|d| d.connected && d.is_supported())
+            };
 
             match (current_addr, connected_device) {
                 (None, Some(dev)) => {

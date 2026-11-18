@@ -69,8 +69,8 @@ pub struct BluetoothInventory;
 impl BluetoothInventory {
     /// Queries BlueZ for all paired devices and classifies them by vendor and model.
     ///
-    /// Returns a list of [`PairedDevice`] entries, sorted with connected devices first,
-    /// supported devices second, and then alphabetically by name.
+    /// Returns a list of [`PairedDevice`] entries, sorted with supported devices first,
+    /// then alphabetical by name (case-insensitive), and stably by MAC address.
     pub async fn fetch_paired_devices()
     -> Result<Vec<PairedDevice>, Box<dyn std::error::Error + Send + Sync>> {
         let conn = Connection::system().await?;
@@ -143,12 +143,14 @@ impl BluetoothInventory {
             }
         }
 
-        // Sort: connected first, then supported first, then alphabetical by name
+        // Stable deterministic sort: supported first, then alphabetical by name (case-insensitive), then by MAC address.
+        // This ensures paired and newly discovered devices maintain a predictable, stable order and do not bounce
+        // around or shift positions whenever connected/disconnected states change.
         devices.sort_by(|a, b| {
-            b.connected
-                .cmp(&a.connected)
-                .then_with(|| b.is_supported().cmp(&a.is_supported()))
-                .then_with(|| a.name.cmp(&b.name))
+            b.is_supported()
+                .cmp(&a.is_supported())
+                .then_with(|| a.name.trim().to_lowercase().cmp(&b.name.trim().to_lowercase()))
+                .then_with(|| a.address.cmp(&b.address))
         });
 
         Ok(devices)
@@ -250,5 +252,90 @@ mod tests {
         } else {
             println!("BlueZ D-Bus daemon not available or no adapter active in test environment.");
         }
+    }
+
+    #[test]
+    fn test_device_sorting_is_stable_and_does_not_bounce_on_connection() {
+        let mut devices = vec![
+            PairedDevice {
+                address: "BB:BB:BB:BB:BB:BB".to_string(),
+                name: "Zebra Headphone".to_string(),
+                paired: true,
+                connected: true, // connected!
+                modalias: None,
+                uuids: vec![],
+                vendor: DeviceVendor::Apple,
+                model_name: None,
+                battery_percent: None,
+            },
+            PairedDevice {
+                address: "AA:AA:AA:AA:AA:AA".to_string(),
+                name: "Alpha Pods".to_string(),
+                paired: true,
+                connected: false, // disconnected!
+                modalias: None,
+                uuids: vec![],
+                vendor: DeviceVendor::Apple,
+                model_name: None,
+                battery_percent: None,
+            },
+            PairedDevice {
+                address: "CC:CC:CC:CC:CC:02".to_string(),
+                name: "Identical Name".to_string(),
+                paired: true,
+                connected: false,
+                modalias: None,
+                uuids: vec![],
+                vendor: DeviceVendor::BowersWilkins,
+                model_name: None,
+                battery_percent: None,
+            },
+            PairedDevice {
+                address: "CC:CC:CC:CC:CC:01".to_string(),
+                name: "Identical Name".to_string(),
+                paired: true,
+                connected: true,
+                modalias: None,
+                uuids: vec![],
+                vendor: DeviceVendor::BowersWilkins,
+                model_name: None,
+                battery_percent: None,
+            },
+            PairedDevice {
+                address: "DD:DD:DD:DD:DD:DD".to_string(),
+                name: "Generic Keyboard".to_string(),
+                paired: true,
+                connected: true,
+                modalias: None,
+                uuids: vec![],
+                vendor: DeviceVendor::Unknown,
+                model_name: None,
+                battery_percent: None,
+            },
+        ];
+
+        devices.sort_by(|a, b| {
+            b.is_supported()
+                .cmp(&a.is_supported())
+                .then_with(|| a.name.trim().to_lowercase().cmp(&b.name.trim().to_lowercase()))
+                .then_with(|| a.address.cmp(&b.address))
+        });
+
+        // 1. Supported devices come first
+        assert!(devices[0].is_supported());
+        assert!(devices[1].is_supported());
+        assert!(devices[2].is_supported());
+        assert!(devices[3].is_supported());
+        assert!(!devices[4].is_supported());
+
+        // 2. Alpha Pods is first alphabetically, regardless of disconnected status
+        assert_eq!(devices[0].name, "Alpha Pods");
+
+        // 3. Identical names are tie-broken stably by MAC address, not connection state
+        assert_eq!(devices[1].address, "CC:CC:CC:CC:CC:01");
+        assert_eq!(devices[2].address, "CC:CC:CC:CC:CC:02");
+
+        // 4. Zebra Headphone is last among supported even though connected
+        assert_eq!(devices[3].name, "Zebra Headphone");
     }
 }

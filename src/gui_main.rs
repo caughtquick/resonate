@@ -694,16 +694,18 @@ impl ResonateStudio {
             .size(17.0)
             .font(DEFAULT_FONT)
             .color(p.text_primary),
-            row![
-                cquifw::status_pill(&self.theme, if is_connected { "Active Session" } else { "Disconnected" }, is_connected),
+            {
+                let mut r = row![
+                    cquifw::status_pill(&self.theme, if is_connected { "Active Session" } else { "Disconnected" }, is_connected),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center);
+
                 if !st.vendor.is_empty() {
-                    text(format!("• {}", st.vendor)).size(12.0).font(DEFAULT_FONT).color(p.text_muted)
-                } else {
-                    text("").size(0)
-                },
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center),
+                    r = r.push(text(format!("• {}", st.vendor)).size(12.0).font(DEFAULT_FONT).color(p.text_muted));
+                }
+                r
+            },
         ]
         .spacing(4);
 

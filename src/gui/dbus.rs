@@ -129,7 +129,7 @@ pub fn parse_eq_gains(preset_str: &str) -> (f32, f32) {
 }
 
 /// D-Bus client proxy wrapper.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct ResonateDbusClient {
     pub conn: Arc<Connection>,
     proxy: Proxy<'static>,

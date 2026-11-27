@@ -9,11 +9,11 @@ TARGET_CLI := target/release/resonate
 TARGET_STUDIO := target/release/resonate-studio
 
 # Source tracking
-# CLI depends on CLI/daemon sources and shared libraries, but not GUI/Slint sources or build.rs
+# CLI depends on CLI/daemon sources and shared libraries, but not GUI sources
 CLI_SOURCES := $(shell find src -type f ! -path 'src/gui*' ! -name 'gui_main.rs' 2>/dev/null) Cargo.toml Cargo.lock
 
-# Studio depends on GUI sources, Slint UI, build script, embedded icons, and shared libraries, but not CLI main/args
-STUDIO_SOURCES := $(shell find src ui build.rs assets/icons -type f ! -name 'main.rs' ! -name 'cli.rs' 2>/dev/null) Cargo.toml Cargo.lock
+# Studio depends on GUI sources, embedded icons, and shared libraries, but not CLI main/args
+STUDIO_SOURCES := $(shell find src assets/icons -type f ! -name 'main.rs' ! -name 'cli.rs' 2>/dev/null) Cargo.toml Cargo.lock
 
 # Installed file targets
 INSTALLED_CLI := $(DESTDIR)$(BINDIR)/resonate

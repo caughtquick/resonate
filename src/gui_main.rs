@@ -4,18 +4,39 @@
 //! switching Active Noise Cancellation listening modes, tuning hardware equalizers,
 //! managing multipoint connections, and supervising the background daemon.
 
-use resonate::gui::{DeviceEntry, LogItem, MainWindow, Theme};
-
-use futures_lite::stream::StreamExt;
-use resonate::gui::dbus::{parse_eq_gains, ResonateDbusClient, ResonateStatusDto};
+use cquifw::theme::iced_theme::{DEFAULT_FONT, style};
+use cquifw::theme::{theme_subscription, Theme};
+use iced::alignment::{Horizontal, Vertical};
+use iced::widget::{
+    button, column, container, row, rule, scrollable, slider, text, Space,
+};
+use iced::{
+    Alignment, Background, Border, Color, Element, Length, Padding, Size, Task,
+};
+use resonate::gui::dbus::{
+    parse_eq_gains, BwMultipointDeviceDto, PairedDeviceDto, ResonateDbusClient, ResonateStatusDto,
+};
+use resonate::gui::eq_canvas::{EqCanvas, BAND_FREQUENCIES, MAX_GAIN_DB, MIN_GAIN_DB};
 use resonate::gui::service;
-use slint::{ComponentHandle, ModelRc, VecModel};
-use std::rc::Rc;
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tokio::sync::mpsc;
 
-/// Generates a local timestamp string (`HH:MM:SS`) for diagnostics and event logs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Page {
+    #[default]
+    Dashboard,
+    Equalizer,
+    Multipoint,
+    Settings,
+    Diagnostics,
+}
+
+#[derive(Debug, Clone)]
+pub struct LogEntry {
+    pub time: String,
+    pub message: String,
+    pub is_error: bool,
+}
+
 fn current_time_str() -> String {
     let now = SystemTime::now();
     let duration = now.duration_since(UNIX_EPOCH).unwrap_or_default();
@@ -26,799 +47,1189 @@ fn current_time_str() -> String {
     format!("{:02}:{:02}:{:02}", hours, minutes, seconds)
 }
 
-/// Commands sent from the Slint UI thread to the background async Tokio runtime.
-#[derive(Debug)]
-enum GuiCommand {
+fn main() -> iced::Result {
+    let _studio_config = resonate::gui::theme::ensure_config_file();
+
+    iced::application(ResonateStudio::boot, ResonateStudio::update, ResonateStudio::view)
+        .title(ResonateStudio::title)
+        .theme(ResonateStudio::theme)
+        .subscription(ResonateStudio::subscription)
+        .window(iced::window::Settings {
+            size: Size::new(880.0, 640.0),
+            min_size: Some(Size::new(680.0, 500.0)),
+            ..Default::default()
+        })
+        .run()
+}
+
+struct ResonateStudio {
+    theme: Theme,
+    current_page: Page,
+    client: Option<ResonateDbusClient>,
+    status: ResonateStatusDto,
+    paired_devices: Vec<PairedDeviceDto>,
+    multipoint_devices: Vec<BwMultipointDeviceDto>,
+    eq_gains: [f32; 5],
+    service_active: bool,
+    service_status_str: String,
+    logs: Vec<LogEntry>,
+}
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    SelectPage(Page),
+    DbusConnected(Option<ResonateDbusClient>),
+    StatusReceived(ResonateStatusDto),
+    DevicesReceived(Vec<PairedDeviceDto>),
+    MultipointReceived(Vec<BwMultipointDeviceDto>),
+    ServiceStatusReceived((bool, String)),
     SetAnc(String),
     SetAutoPause(bool),
     SetConversationAwareness(bool),
     SetOneBudAnc(bool),
     SetWearSensor(bool),
-    SetEqualizer(f32, f32),
-    ApplyPreset(String),
+    EqBandChanged(usize, f32),
+    ApplyEqPreset(&'static str),
     SetMicrophoneMode(String),
     SetChimeVolume(u8),
     SetStandby(String),
     SetActionButton(String),
-    SetWearSensitivity(String),
     ConnectDevice(String),
     DisconnectDevice,
     ConnectMultipoint(String),
     DisconnectMultipoint(String),
-    RefreshDevices,
     StartDaemon,
     StopDaemon,
     RestartDaemon,
+    AddLog(String, bool),
+    PollTick,
+    ThemeChanged(Theme),
+    NoOp,
 }
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let main_window = MainWindow::new()?;
+impl ResonateStudio {
+    fn boot() -> (Self, Task<Message>) {
+        let theme = Theme::new("resonate-studio");
+        let initial_logs = vec![LogEntry {
+            time: current_time_str(),
+            message: "Resonate Studio initialized. Connecting to D-Bus...".to_string(),
+            is_error: false,
+        }];
 
-    // Initialize and watch hierarchical user theme from ~/.config/cquifw and ~/.config/resonate-studio
-    let _studio_config = resonate::gui::theme::ensure_config_file();
-    let _theme_watcher = cquifw::init_theme!(&main_window, "resonate-studio");
+        let state = Self {
+            theme,
+            current_page: Page::Dashboard,
+            client: None,
+            status: ResonateStatusDto::default(),
+            paired_devices: Vec::new(),
+            multipoint_devices: Vec::new(),
+            eq_gains: [0.0; 5],
+            service_active: false,
+            service_status_str: "Checking...".to_string(),
+            logs: initial_logs,
+        };
 
-    // Thread-safe log store
-    let logs_store: Arc<Mutex<Vec<LogItem>>> = Arc::new(Mutex::new(vec![LogItem {
-        time: current_time_str().into(),
-        message: "Resonate Studio initialized. Connecting to D-Bus session bus...".into(),
-        is_error: false,
-    }]));
+        let init_task = Task::perform(
+            async move {
+                let dbus_client = ResonateDbusClient::connect().await.ok();
+                let svc_status = service::is_service_active().await;
+                (dbus_client, svc_status)
+            },
+            |(client, svc_status)| {
+                Task::batch(vec![
+                    Task::done(Message::DbusConnected(client)),
+                    Task::done(Message::ServiceStatusReceived(svc_status)),
+                    Task::done(Message::PollTick),
+                ])
+            },
+        )
+        .discard();
 
-    // Initialize UI logs
-    {
-        let initial_logs = logs_store.lock().unwrap().clone();
-        let model = Rc::new(VecModel::from(initial_logs));
-        main_window.set_logs(ModelRc::from(model));
+        (state, init_task)
     }
 
-    // Communication channel between UI callbacks and Tokio async worker
-    let (cmd_tx, mut cmd_rx) = mpsc::channel::<GuiCommand>(64);
+    fn title(&self) -> String {
+        "Resonate Studio — Headphone Control".to_string()
+    }
 
-    let client_holder: Arc<tokio::sync::Mutex<Option<ResonateDbusClient>>> =
-        Arc::new(tokio::sync::Mutex::new(None));
-    let client_clone = client_holder.clone();
+    fn theme(&self) -> iced::Theme {
+        self.theme.as_iced_theme()
+    }
 
-    let weak_ui = main_window.as_weak();
-    let logs_store_bg = logs_store.clone();
+    fn add_log(&mut self, msg: impl Into<String>, is_error: bool) {
+        self.logs.push(LogEntry {
+            time: current_time_str(),
+            message: msg.into(),
+            is_error,
+        });
+        if self.logs.len() > 100 {
+            self.logs.remove(0);
+        }
+    }
 
-    // Spawn background task for D-Bus connection & event streaming
-    tokio::spawn(async move {
-        loop {
-            // Attempt connection to org.headbridge.Manager
-            match ResonateDbusClient::connect().await {
-                Ok(client) => {
-                    *client_clone.lock().await = Some(client.clone());
+    fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::SelectPage(page) => {
+                self.current_page = page;
+                Task::none()
+            }
+            Message::DbusConnected(client_opt) => {
+                if client_opt.is_some() {
+                    self.add_log("Connected to Resonate Daemon (org.headbridge.Manager)", false);
+                    self.client = client_opt;
+                } else {
+                    self.add_log("Could not connect to D-Bus daemon. Is resonate.service running?", true);
+                    self.client = None;
+                }
+                Task::none()
+            }
+            Message::StatusReceived(status) => {
+                let (bass, treble) = parse_eq_gains(&status.equalizer_preset);
+                // Map bass & treble into 5-band array if flat
+                if self.eq_gains == [0.0; 5] && (bass != 0.0 || treble != 0.0) {
+                    self.eq_gains[0] = bass;
+                    self.eq_gains[1] = bass * 0.5;
+                    self.eq_gains[2] = 0.0;
+                    self.eq_gains[3] = treble * 0.5;
+                    self.eq_gains[4] = treble;
+                }
+                self.status = status;
+                Task::none()
+            }
+            Message::DevicesReceived(devs) => {
+                self.paired_devices = devs;
+                Task::none()
+            }
+            Message::MultipointReceived(devs) => {
+                self.multipoint_devices = devs;
+                Task::none()
+            }
+            Message::ServiceStatusReceived((active, status_str)) => {
+                self.service_active = active;
+                self.service_status_str = status_str;
+                Task::none()
+            }
+            Message::SetAnc(mode) => {
+                self.status.noise_mode = mode.clone();
+                let client = self.client.clone();
+                let log_msg = format!("Set ANC mode to: {mode}");
+                self.add_log(&log_msg, false);
 
-                    add_log(
-                        &weak_ui,
-                        &logs_store_bg,
-                        "Connected to Resonate Daemon (org.headbridge.Manager)",
-                        false,
-                    );
-
-                    let _ = weak_ui.upgrade_in_event_loop(|ui| {
-                        ui.set_daemon_running(true);
-                        ui.set_daemon_status("Active (Running)".into());
-                    });
-
-                    // Initial fetch of device status
-                    if let Ok(status) = client.get_status().await {
-                        update_ui_status(&weak_ui, &status);
-                        if status.vendor == "Bowers & Wilkins" {
-                            refresh_multipoint_slots(&weak_ui, &client).await;
+                Task::perform(
+                    async move {
+                        if let Some(c) = client {
+                            let _ = c.set_anc(&mode).await;
                         }
-                    }
-
-                    // Initial fetch of paired devices (supported headphones only, stably sorted)
-                    refresh_devices_list(&weak_ui, &client).await;
-
-                    // Subscribe to StateChanged signals
-                    let mut last_telemetry_sig = String::new();
-                    let mut last_dev_conn_state: Option<(bool, String)> = None;
-                    if let Ok(mut stream) = client.subscribe_state_changed().await {
-                        while let Some(msg) = stream.next().await {
-                            if let Ok((json_str,)) = msg.body().deserialize::<(String,)>()
-                                && let Ok(status) = serde_json::from_str::<ResonateStatusDto>(&json_str)
-                            {
-                                update_ui_status(&weak_ui, &status);
-
-                                    // Keep inventory and slots in sync without shifting list positions
-                                    let current_conn_state = (status.connected, status.device_name.clone());
-                                    if last_dev_conn_state.as_ref() != Some(&current_conn_state) {
-                                        last_dev_conn_state = Some(current_conn_state);
-                                        refresh_devices_list(&weak_ui, &client).await;
-                                        if status.vendor == "Bowers & Wilkins" {
-                                            refresh_multipoint_slots(&weak_ui, &client).await;
-                                        }
-                                    }
-
-                                    let dev_name = if status.device_name.is_empty() {
-                                        "Device".to_string()
-                                    } else {
-                                        status.device_name.clone()
-                                    };
-                                    let anc_mode = status.noise_mode.clone();
-                                    let bat = status.battery_percent.unwrap_or(-1);
-
-                                    let log_msg = format!(
-                                        "Telemetry: {} [ANC: {}, Battery: {}%]",
-                                        dev_name,
-                                        anc_mode,
-                                        if bat >= 0 { bat.to_string() } else { "--".to_string() }
-                                    );
-                                    // Deduplicate telemetry logs so identical periodic telemetry does not spam the stream
-                                    if log_msg != last_telemetry_sig {
-                                        last_telemetry_sig = log_msg.clone();
-                                        add_log(&weak_ui, &logs_store_bg, &log_msg, false);
-                                    }
+                    },
+                    |_| Message::PollTick,
+                )
+            }
+            Message::SetAutoPause(enable) => {
+                self.status.auto_pause = enable;
+                let client = self.client.clone();
+                self.add_log(format!("Set auto-pause: {enable}"), false);
+                Task::perform(
+                    async move {
+                        if let Some(c) = client {
+                            let _ = c.set_auto_pause(enable).await;
+                        }
+                    },
+                    |_| Message::PollTick,
+                )
+            }
+            Message::SetConversationAwareness(enable) => {
+                self.status.conversation_awareness = enable;
+                let client = self.client.clone();
+                self.add_log(format!("Set conversation awareness: {enable}"), false);
+                Task::perform(
+                    async move {
+                        if let Some(c) = client {
+                            let _ = c.set_conversation_awareness(enable).await;
+                        }
+                    },
+                    |_| Message::PollTick,
+                )
+            }
+            Message::SetOneBudAnc(enable) => {
+                self.status.one_bud_anc = enable;
+                let client = self.client.clone();
+                self.add_log(format!("Set one-bud ANC: {enable}"), false);
+                Task::perform(
+                    async move {
+                        if let Some(c) = client {
+                            let _ = c.set_one_bud_anc(enable).await;
+                        }
+                    },
+                    |_| Message::PollTick,
+                )
+            }
+            Message::SetWearSensor(enable) => {
+                self.status.ear_detection = enable;
+                let client = self.client.clone();
+                self.add_log(format!("Set wear sensor: {enable}"), false);
+                Task::perform(
+                    async move {
+                        if let Some(c) = client {
+                            let _ = c.set_wear_sensor(enable).await;
+                        }
+                    },
+                    |_| Message::PollTick,
+                )
+            }
+            Message::EqBandChanged(idx, gain) => {
+                if idx < 5 {
+                    self.eq_gains[idx] = gain;
+                    let client = self.client.clone();
+                    let bass = self.eq_gains[0];
+                    let treble = self.eq_gains[4];
+                    let arg = format!("bass:{bass:.1},treble:{treble:.1}");
+                    Task::perform(
+                        async move {
+                            if let Some(c) = client {
+                                let _ = c.set_equalizer(&arg).await;
+                            }
+                        },
+                        |_| Message::NoOp,
+                    )
+                } else {
+                    Task::none()
+                }
+            }
+            Message::ApplyEqPreset(preset) => {
+                match preset {
+                    "Flat" => self.eq_gains = [0.0; 5],
+                    "Bass Boost" => self.eq_gains = [4.5, 2.5, 0.0, -1.0, 0.5],
+                    "Vocal" => self.eq_gains = [-1.5, 0.0, 3.0, 2.5, 0.0],
+                    "Treble Boost" => self.eq_gains = [0.0, -0.5, 0.5, 2.5, 4.5],
+                    "Acoustic" => self.eq_gains = [2.0, 1.0, -0.5, 2.0, 3.0],
+                    _ => {}
+                }
+                self.status.equalizer_preset = preset.to_string();
+                self.add_log(format!("Applied equalizer preset: {preset}"), false);
+                let client = self.client.clone();
+                let bass = self.eq_gains[0];
+                let treble = self.eq_gains[4];
+                let arg = format!("bass:{bass:.1},treble:{treble:.1}");
+                Task::perform(
+                    async move {
+                        if let Some(c) = client {
+                            let _ = c.set_equalizer(&arg).await;
+                        }
+                    },
+                    |_| Message::NoOp,
+                )
+            }
+            Message::SetMicrophoneMode(mode) => {
+                self.status.mic_mode = mode.clone();
+                let client = self.client.clone();
+                self.add_log(format!("Set microphone mode: {mode}"), false);
+                Task::perform(
+                    async move {
+                        if let Some(c) = client {
+                            let _ = c.set_microphone_mode(&mode).await;
+                        }
+                    },
+                    |_| Message::PollTick,
+                )
+            }
+            Message::SetChimeVolume(vol) => {
+                self.status.chime_volume = vol as i32;
+                let client = self.client.clone();
+                Task::perform(
+                    async move {
+                        if let Some(c) = client {
+                            let _ = c.set_chime_volume(vol).await;
+                        }
+                    },
+                    |_| Message::NoOp,
+                )
+            }
+            Message::SetStandby(val) => {
+                self.add_log(format!("Set auto-standby: {val}"), false);
+                let client = self.client.clone();
+                Task::perform(
+                    async move {
+                        if let Some(c) = client {
+                            let _ = c.set_standby(&val).await;
+                        }
+                    },
+                    |_| Message::PollTick,
+                )
+            }
+            Message::SetActionButton(val) => {
+                self.status.action_button = val.clone();
+                self.add_log(format!("Set action button: {val}"), false);
+                let client = self.client.clone();
+                Task::perform(
+                    async move {
+                        if let Some(c) = client {
+                            let _ = c.set_action_button(&val).await;
+                        }
+                    },
+                    |_| Message::PollTick,
+                )
+            }
+            Message::ConnectDevice(addr) => {
+                self.add_log(format!("Connecting to {addr}..."), false);
+                let client = self.client.clone();
+                Task::perform(
+                    async move {
+                        if let Some(c) = client {
+                            let _ = c.connect_device(&addr).await;
+                        }
+                    },
+                    |_| Message::PollTick,
+                )
+            }
+            Message::DisconnectDevice => {
+                self.add_log("Disconnecting active device...", false);
+                let client = self.client.clone();
+                Task::perform(
+                    async move {
+                        if let Some(c) = client {
+                            let _ = c.disconnect_device().await;
+                        }
+                    },
+                    |_| Message::PollTick,
+                )
+            }
+            Message::ConnectMultipoint(addr) => {
+                self.add_log(format!("Connecting multipoint {addr}..."), false);
+                let client = self.client.clone();
+                Task::perform(
+                    async move {
+                        if let Some(c) = client {
+                            let _ = c.connect_multipoint(&addr).await;
+                        }
+                    },
+                    |_| Message::PollTick,
+                )
+            }
+            Message::DisconnectMultipoint(addr) => {
+                self.add_log(format!("Disconnecting multipoint {addr}..."), false);
+                let client = self.client.clone();
+                Task::perform(
+                    async move {
+                        if let Some(c) = client {
+                            let _ = c.disconnect_multipoint(&addr).await;
+                        }
+                    },
+                    |_| Message::PollTick,
+                )
+            }
+            Message::StartDaemon => {
+                self.add_log("Starting resonate.service...", false);
+                Task::perform(
+                    async {
+                        let _ = service::start_service().await;
+                        tokio::time::sleep(Duration::from_millis(600)).await;
+                        let s = service::is_service_active().await;
+                        let c = ResonateDbusClient::connect().await.ok();
+                        (c, s)
+                    },
+                    |(c, s)| {
+                        Task::batch(vec![
+                            Task::done(Message::DbusConnected(c)),
+                            Task::done(Message::ServiceStatusReceived(s)),
+                            Task::done(Message::PollTick),
+                        ])
+                    },
+                )
+                .discard()
+            }
+            Message::StopDaemon => {
+                self.add_log("Stopping resonate.service...", false);
+                Task::perform(
+                    async {
+                        let _ = service::stop_service().await;
+                        tokio::time::sleep(Duration::from_millis(600)).await;
+                        service::is_service_active().await
+                    },
+                    Message::ServiceStatusReceived,
+                )
+            }
+            Message::RestartDaemon => {
+                self.add_log("Restarting resonate.service...", false);
+                Task::perform(
+                    async {
+                        let _ = service::restart_service().await;
+                        tokio::time::sleep(Duration::from_millis(800)).await;
+                        let s = service::is_service_active().await;
+                        let c = ResonateDbusClient::connect().await.ok();
+                        (c, s)
+                    },
+                    |(c, s)| {
+                        Task::batch(vec![
+                            Task::done(Message::DbusConnected(c)),
+                            Task::done(Message::ServiceStatusReceived(s)),
+                            Task::done(Message::PollTick),
+                        ])
+                    },
+                )
+                .discard()
+            }
+            Message::PollTick => {
+                let client = self.client.clone();
+                Task::perform(
+                    async move {
+                        let svc = service::is_service_active().await;
+                        if let Some(c) = client {
+                            let status = c.get_status().await.ok();
+                            let devices = c.list_devices().await.ok();
+                            (status, devices, svc)
+                        } else {
+                            let c_new = ResonateDbusClient::connect().await.ok();
+                            if let Some(c) = c_new {
+                                let status = c.get_status().await.ok();
+                                let devices = c.list_devices().await.ok();
+                                (status, devices, svc)
+                            } else {
+                                (None, None, svc)
                             }
                         }
-                    }
-
-                    *client_clone.lock().await = None;
-                }
-                Err(e) => {
-                    let (is_act, status_str) = service::is_service_active().await;
-                    let _ = weak_ui.upgrade_in_event_loop(move |ui| {
-                        ui.set_daemon_running(is_act);
-                        ui.set_daemon_status(status_str.into());
-                        ui.set_connected(false);
-                        ui.set_device_name("Disconnected".into());
-                    });
-
-                    add_log(
-                        &weak_ui,
-                        &logs_store_bg,
-                        &format!("D-Bus disconnected: {}. Retrying...", e),
-                        true,
-                    );
-                }
+                    },
+                    |(status_opt, devs_opt, svc)| {
+                        let mut tasks = vec![Task::done(Message::ServiceStatusReceived(svc))];
+                        if let Some(st) = status_opt {
+                            tasks.push(Task::done(Message::StatusReceived(st)));
+                        }
+                        if let Some(devs) = devs_opt {
+                            tasks.push(Task::done(Message::DevicesReceived(devs)));
+                        }
+                        Task::batch(tasks)
+                    },
+                )
+                .discard()
             }
-
-            tokio::time::sleep(Duration::from_secs(3)).await;
+            Message::AddLog(msg, is_error) => {
+                self.add_log(msg, is_error);
+                Task::none()
+            }
+            Message::ThemeChanged(new_theme) => {
+                self.theme = new_theme;
+                Task::none()
+            }
+            Message::NoOp => Task::none(),
         }
-    });
-
-    // Spawn command processor handling UI clicks
-    let client_cmd_clone = client_holder.clone();
-    let weak_ui_cmd = main_window.as_weak();
-    let logs_store_cmd = logs_store.clone();
-
-    tokio::spawn(async move {
-        while let Some(cmd) = cmd_rx.recv().await {
-            // Reconnect client on-demand if not already connected
-            let mut client_res = client_cmd_clone.lock().await.clone();
-            if client_res.is_none()
-                && let Ok(c) = ResonateDbusClient::connect().await
-            {
-                *client_cmd_clone.lock().await = Some(c.clone());
-                client_res = Some(c);
-            }
-
-            match cmd {
-                GuiCommand::SetAnc(mode) => {
-                    let weak = weak_ui_cmd.clone();
-                    let m_clone = mode.clone();
-                    let _ = weak.upgrade_in_event_loop(move |ui| {
-                        ui.set_noise_mode(m_clone.into());
-                    });
-
-                    if let Some(c) = client_res.as_ref() {
-                        let res = c.set_anc(&mode).await;
-                        let ok = res.as_ref().map(|(b, _)| *b).unwrap_or(false);
-                        log_action(
-                            &weak_ui_cmd,
-                            &logs_store_cmd,
-                            &format!("Set ANC mode: {}", mode),
-                            ok,
-                        );
-                        if let Ok(status) = c.get_status().await {
-                            update_ui_status(&weak_ui_cmd, &status);
-                        }
-                    }
-                }
-                GuiCommand::SetAutoPause(val) => {
-                    let weak = weak_ui_cmd.clone();
-                    let _ = weak.upgrade_in_event_loop(move |ui| {
-                        ui.set_auto_pause(val);
-                    });
-
-                    if let Some(c) = client_res.as_ref() {
-                        let res = c.set_auto_pause(val).await;
-                        log_action(
-                            &weak_ui_cmd,
-                            &logs_store_cmd,
-                            &format!("Set Auto-Pause: {}", if val { "Enabled" } else { "Disabled" }),
-                            res.unwrap_or(false),
-                        );
-                        if let Ok(status) = c.get_status().await {
-                            update_ui_status(&weak_ui_cmd, &status);
-                        }
-                    }
-                }
-                GuiCommand::SetConversationAwareness(val) => {
-                    let weak = weak_ui_cmd.clone();
-                    let _ = weak.upgrade_in_event_loop(move |ui| {
-                        ui.set_conv_aware(val);
-                    });
-
-                    if let Some(c) = client_res.as_ref() {
-                        let res = c.set_conversation_awareness(val).await;
-                        log_action(
-                            &weak_ui_cmd,
-                            &logs_store_cmd,
-                            &format!("Set Conversation Awareness: {}", if val { "Enabled" } else { "Disabled" }),
-                            res.unwrap_or(false),
-                        );
-                        if let Ok(status) = c.get_status().await {
-                            update_ui_status(&weak_ui_cmd, &status);
-                        }
-                    }
-                }
-                GuiCommand::SetOneBudAnc(val) => {
-                    let weak = weak_ui_cmd.clone();
-                    let _ = weak.upgrade_in_event_loop(move |ui| {
-                        ui.set_one_bud_anc(val);
-                    });
-
-                    if let Some(c) = client_res.as_ref() {
-                        let res = c.set_one_bud_anc(val).await;
-                        log_action(
-                            &weak_ui_cmd,
-                            &logs_store_cmd,
-                            &format!("Set Single-Bud ANC: {}", if val { "Enabled" } else { "Disabled" }),
-                            res.unwrap_or(false),
-                        );
-                        if let Ok(status) = c.get_status().await {
-                            update_ui_status(&weak_ui_cmd, &status);
-                        }
-                    }
-                }
-                GuiCommand::SetWearSensor(val) => {
-                    let weak = weak_ui_cmd.clone();
-                    let _ = weak.upgrade_in_event_loop(move |ui| {
-                        ui.set_ear_detection(val);
-                    });
-
-                    if let Some(c) = client_res.as_ref() {
-                        let res = c.set_wear_sensor(val).await;
-                        log_action(
-                            &weak_ui_cmd,
-                            &logs_store_cmd,
-                            &format!("Set Wear Sensor: {}", if val { "Enabled" } else { "Disabled" }),
-                            res.unwrap_or(false),
-                        );
-                        if let Ok(status) = c.get_status().await {
-                            update_ui_status(&weak_ui_cmd, &status);
-                        }
-                    }
-                }
-                GuiCommand::SetEqualizer(bass, treble) => {
-                    let weak = weak_ui_cmd.clone();
-                    let _ = weak.upgrade_in_event_loop(move |ui| {
-                        ui.set_bass_db(bass);
-                        ui.set_treble_db(treble);
-                    });
-
-                    if let Some(c) = client_res.as_ref() {
-                        let args = format!("{:+0.1} {:+0.1}", bass, treble);
-                        let res = c.set_equalizer(&args).await;
-                        let ok = res.as_ref().map(|(b, _)| *b).unwrap_or(false);
-                        log_action(
-                            &weak_ui_cmd,
-                            &logs_store_cmd,
-                            &format!("Set Equalizer: {}", args),
-                            ok,
-                        );
-                        if let Ok(status) = c.get_status().await {
-                            update_ui_status(&weak_ui_cmd, &status);
-                        }
-                    }
-                }
-                GuiCommand::ApplyPreset(preset) => {
-                    if let Some(c) = client_res.as_ref() {
-                        let args = match preset.as_str() {
-                            "flat" => "0.0 0.0",
-                            "bass_boost" => "+4.0 0.0",
-                            "vocal" => "+1.0 +3.0",
-                            "treble_boost" => "0.0 +4.0",
-                            other => other,
-                        };
-                        let res = c.set_equalizer(args).await;
-                        let ok = res.as_ref().map(|(b, _)| *b).unwrap_or(false);
-                        log_action(
-                            &weak_ui_cmd,
-                            &logs_store_cmd,
-                            &format!("Applied Preset: {}", preset),
-                            ok,
-                        );
-                        if let Ok(status) = c.get_status().await {
-                            update_ui_status(&weak_ui_cmd, &status);
-                        }
-                    }
-                }
-                GuiCommand::SetMicrophoneMode(mode) => {
-                    let weak = weak_ui_cmd.clone();
-                    let m_clone = mode.clone();
-                    let _ = weak.upgrade_in_event_loop(move |ui| {
-                        ui.set_mic_mode(m_clone.into());
-                    });
-
-                    if let Some(c) = client_res.as_ref() {
-                        let res = c.set_microphone_mode(&mode).await;
-                        log_action(
-                            &weak_ui_cmd,
-                            &logs_store_cmd,
-                            &format!("Set Mic Mode: {}", mode),
-                            res.unwrap_or(false),
-                        );
-                        if let Ok(status) = c.get_status().await {
-                            update_ui_status(&weak_ui_cmd, &status);
-                        }
-                    }
-                }
-                GuiCommand::SetChimeVolume(vol) => {
-                    let weak = weak_ui_cmd.clone();
-                    let _ = weak.upgrade_in_event_loop(move |ui| {
-                        ui.set_chime_volume(vol as i32);
-                    });
-
-                    if let Some(c) = client_res.as_ref() {
-                        let res = c.set_chime_volume(vol).await;
-                        log_action(
-                            &weak_ui_cmd,
-                            &logs_store_cmd,
-                            &format!("Set Chime Volume: {}%", vol),
-                            res.unwrap_or(false),
-                        );
-                        if let Ok(status) = c.get_status().await {
-                            update_ui_status(&weak_ui_cmd, &status);
-                        }
-                    }
-                }
-                GuiCommand::SetStandby(val) => {
-                    let weak = weak_ui_cmd.clone();
-                    let v_num: i32 = val.parse().unwrap_or(15);
-                    let _ = weak.upgrade_in_event_loop(move |ui| {
-                        ui.set_standby_minutes(v_num);
-                    });
-
-                    if let Some(c) = client_res.as_ref() {
-                        let res = c.set_standby(&val).await;
-                        log_action(
-                            &weak_ui_cmd,
-                            &logs_store_cmd,
-                            &format!("Set Auto-Standby: {}", val),
-                            res.unwrap_or(false),
-                        );
-                        if let Ok(status) = c.get_status().await {
-                            update_ui_status(&weak_ui_cmd, &status);
-                        }
-                    }
-                }
-                GuiCommand::SetActionButton(action) => {
-                    if let Some(c) = client_res.as_ref() {
-                        let res = c.set_action_button(&action).await;
-                        let ok = res.as_ref().map(|(b, _)| *b).unwrap_or(false);
-                        log_action(
-                            &weak_ui_cmd,
-                            &logs_store_cmd,
-                            &format!("Set Action Button: {}", action),
-                            ok,
-                        );
-                        if let Ok(status) = c.get_status().await {
-                            update_ui_status(&weak_ui_cmd, &status);
-                        }
-                    }
-                }
-                GuiCommand::SetWearSensitivity(sens) => {
-                    if let Some(c) = client_res.as_ref() {
-                        let res = c.set_wear_sensor_string(&sens).await;
-                        let ok = res.as_ref().map(|(b, _)| *b).unwrap_or(false);
-                        log_action(
-                            &weak_ui_cmd,
-                            &logs_store_cmd,
-                            &format!("Set Wear Sensitivity: {}", sens),
-                            ok,
-                        );
-                        if let Ok(status) = c.get_status().await {
-                            update_ui_status(&weak_ui_cmd, &status);
-                        }
-                    }
-                }
-                GuiCommand::ConnectDevice(addr) => {
-                    if let Some(c) = client_res.as_ref() {
-                        let res = c.connect_device(&addr).await;
-                        let ok = res.as_ref().map(|(b, _)| *b).unwrap_or(false);
-                        log_action(
-                            &weak_ui_cmd,
-                            &logs_store_cmd,
-                            &format!("Connect Device: {}", addr),
-                            ok,
-                        );
-                        if let Ok(status) = c.get_status().await {
-                            update_ui_status(&weak_ui_cmd, &status);
-                            if status.vendor == "Bowers & Wilkins" {
-                                refresh_multipoint_slots(&weak_ui_cmd, c).await;
-                            }
-                        }
-                        refresh_devices_list(&weak_ui_cmd, c).await;
-                    }
-                }
-                GuiCommand::DisconnectDevice => {
-                    if let Some(c) = client_res.as_ref() {
-                        let res = c.disconnect_device().await;
-                        log_action(
-                            &weak_ui_cmd,
-                            &logs_store_cmd,
-                            "Disconnected device session",
-                            res.unwrap_or(false),
-                        );
-                        if let Ok(status) = c.get_status().await {
-                            update_ui_status(&weak_ui_cmd, &status);
-                        }
-                        refresh_devices_list(&weak_ui_cmd, c).await;
-                    }
-                }
-                GuiCommand::ConnectMultipoint(target) => {
-                    if let Some(c) = client_res.as_ref() {
-                        let res = c.connect_multipoint(&target).await;
-                        let ok = res.as_ref().map(|(b, _)| *b).unwrap_or(false);
-                        log_action(
-                            &weak_ui_cmd,
-                            &logs_store_cmd,
-                            &format!("Connect Multipoint: {}", target),
-                            ok,
-                        );
-                        refresh_multipoint_slots(&weak_ui_cmd, c).await;
-                    }
-                }
-                GuiCommand::DisconnectMultipoint(target) => {
-                    if let Some(c) = client_res.as_ref() {
-                        let res = c.disconnect_multipoint(&target).await;
-                        let ok = res.as_ref().map(|(b, _)| *b).unwrap_or(false);
-                        log_action(
-                            &weak_ui_cmd,
-                            &logs_store_cmd,
-                            &format!("Disconnect Multipoint: {}", target),
-                            ok,
-                        );
-                        refresh_multipoint_slots(&weak_ui_cmd, c).await;
-                    }
-                }
-                GuiCommand::RefreshDevices => {
-                    if let Some(c) = client_res.as_ref() {
-                        refresh_devices_list(&weak_ui_cmd, c).await;
-                        refresh_multipoint_slots(&weak_ui_cmd, c).await;
-                    }
-                }
-                GuiCommand::StartDaemon => {
-                    let res = service::start_service().await;
-                    log_action(
-                        &weak_ui_cmd,
-                        &logs_store_cmd,
-                        "systemctl --user start resonate.service",
-                        res.is_ok(),
-                    );
-                }
-                GuiCommand::StopDaemon => {
-                    let res = service::stop_service().await;
-                    log_action(
-                        &weak_ui_cmd,
-                        &logs_store_cmd,
-                        "systemctl --user stop resonate.service",
-                        res.is_ok(),
-                    );
-                }
-                GuiCommand::RestartDaemon => {
-                    let res = service::restart_service().await;
-                    log_action(
-                        &weak_ui_cmd,
-                        &logs_store_cmd,
-                        "systemctl --user restart resonate.service",
-                        res.is_ok(),
-                    );
-                }
-            }
-        }
-    });
-
-    // Wire Slint callbacks to cmd_tx
-    {
-        let tx = cmd_tx.clone();
-        main_window.on_set_anc(move |mode| {
-            let _ = tx.try_send(GuiCommand::SetAnc(mode.to_string()));
-        });
     }
 
-    {
-        let tx = cmd_tx.clone();
-        main_window.on_set_auto_pause(move |val| {
-            let _ = tx.try_send(GuiCommand::SetAutoPause(val));
-        });
+    fn subscription(&self) -> iced::Subscription<Message> {
+        let theme_sub = theme_subscription("resonate-studio").map(Message::ThemeChanged);
+        let timer_sub = iced::time::every(Duration::from_millis(2500)).map(|_| Message::PollTick);
+
+        iced::Subscription::batch(vec![theme_sub, timer_sub])
     }
 
-    {
-        let tx = cmd_tx.clone();
-        main_window.on_set_conv_aware(move |val| {
-            let _ = tx.try_send(GuiCommand::SetConversationAwareness(val));
-        });
-    }
+    fn view(&self) -> Element<'_, Message> {
+        let p = &self.theme.palette;
 
-    {
-        let tx = cmd_tx.clone();
-        main_window.on_set_one_bud_anc(move |val| {
-            let _ = tx.try_send(GuiCommand::SetOneBudAnc(val));
-        });
-    }
+        // 1. Sidebar on the left
+        let sidebar = self.view_sidebar();
 
-    {
-        let tx = cmd_tx.clone();
-        main_window.on_set_ear_detection(move |val| {
-            let _ = tx.try_send(GuiCommand::SetWearSensor(val));
-        });
-    }
+        // 2. Page Content on the right
+        let page_content: Element<'_, Message> = match self.current_page {
+            Page::Dashboard => self.view_dashboard(),
+            Page::Equalizer => self.view_equalizer(),
+            Page::Multipoint => self.view_multipoint(),
+            Page::Settings => self.view_settings(),
+            Page::Diagnostics => self.view_diagnostics(),
+        };
 
-    {
-        let tx = cmd_tx.clone();
-        main_window.on_set_equalizer(move |bass, treble| {
-            let _ = tx.try_send(GuiCommand::SetEqualizer(bass, treble));
-        });
-    }
-
-    {
-        let tx = cmd_tx.clone();
-        main_window.on_apply_preset(move |preset| {
-            let _ = tx.try_send(GuiCommand::ApplyPreset(preset.to_string()));
-        });
-    }
-
-    {
-        let tx = cmd_tx.clone();
-        main_window.on_set_mic_mode(move |mode| {
-            let _ = tx.try_send(GuiCommand::SetMicrophoneMode(mode.to_string()));
-        });
-    }
-
-    {
-        let tx = cmd_tx.clone();
-        main_window.on_set_chime_volume(move |vol| {
-            let _ = tx.try_send(GuiCommand::SetChimeVolume(vol as u8));
-        });
-    }
-
-    {
-        let tx = cmd_tx.clone();
-        main_window.on_set_standby(move |val| {
-            let _ = tx.try_send(GuiCommand::SetStandby(val.to_string()));
-        });
-    }
-
-    {
-        let tx = cmd_tx.clone();
-        main_window.on_set_action_button(move |action| {
-            let _ = tx.try_send(GuiCommand::SetActionButton(action.to_string()));
-        });
-    }
-
-    {
-        let tx = cmd_tx.clone();
-        main_window.on_set_wear_sensitivity(move |sens| {
-            let _ = tx.try_send(GuiCommand::SetWearSensitivity(sens.to_string()));
-        });
-    }
-
-    {
-        let tx = cmd_tx.clone();
-        main_window.on_connect_device(move |addr| {
-            let _ = tx.try_send(GuiCommand::ConnectDevice(addr.to_string()));
-        });
-    }
-
-    {
-        let tx = cmd_tx.clone();
-        main_window.on_disconnect_device(move |_| {
-            let _ = tx.try_send(GuiCommand::DisconnectDevice);
-        });
-    }
-
-    {
-        let tx = cmd_tx.clone();
-        main_window.on_connect_multipoint(move |addr| {
-            let _ = tx.try_send(GuiCommand::ConnectMultipoint(addr.to_string()));
-        });
-    }
-
-    {
-        let tx = cmd_tx.clone();
-        main_window.on_disconnect_multipoint(move |addr| {
-            let _ = tx.try_send(GuiCommand::DisconnectMultipoint(addr.to_string()));
-        });
-    }
-
-    {
-        let tx = cmd_tx.clone();
-        main_window.on_refresh_devices(move || {
-            let _ = tx.try_send(GuiCommand::RefreshDevices);
-        });
-    }
-
-    {
-        let tx = cmd_tx.clone();
-        main_window.on_start_daemon(move || {
-            let _ = tx.try_send(GuiCommand::StartDaemon);
-        });
-    }
-
-    {
-        let tx = cmd_tx.clone();
-        main_window.on_stop_daemon(move || {
-            let _ = tx.try_send(GuiCommand::StopDaemon);
-        });
-    }
-
-    {
-        let tx = cmd_tx.clone();
-        main_window.on_restart_daemon(move || {
-            let _ = tx.try_send(GuiCommand::RestartDaemon);
-        });
-    }
-
-    {
-        let logs_store_clear = logs_store.clone();
-        let weak_ui_clear = main_window.as_weak();
-        main_window.on_clear_logs(move || {
-            logs_store_clear.lock().unwrap().clear();
-            let _ = weak_ui_clear.upgrade_in_event_loop(|ui| {
-                let model = Rc::new(VecModel::<LogItem>::default());
-                ui.set_logs(ModelRc::from(model));
+        let content_container = container(page_content)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding(20)
+            .style(move |_| container::Style {
+                background: Some(Background::Color(p.bg_main)),
+                text_color: Some(p.text_primary),
+                ..Default::default()
             });
-        });
+
+        row![sidebar, content_container].into()
     }
 
-    // Run the Slint GUI event loop
-    main_window.run()?;
-    Ok(())
-}
+    fn view_sidebar(&self) -> Element<'_, Message> {
+        let p = &self.theme.palette;
 
-/// Updates all Slint UI properties using a received `ResonateStatusDto`.
-fn update_ui_status(weak: &slint::Weak<MainWindow>, s: &ResonateStatusDto) {
-    let status_clone = s.clone();
-    let (bass, treble) = parse_eq_gains(&status_clone.equalizer_preset);
+        // Header logo
+        let logo_icon = text("󰋋")
+            .size(24.0)
+            .font(DEFAULT_FONT)
+            .color(p.accent);
 
-    let _ = weak.upgrade_in_event_loop(move |ui| {
-        ui.set_connected(status_clone.connected);
-        ui.set_connection_state(status_clone.connection_state.into());
-        ui.set_device_name(status_clone.device_name.into());
-        ui.set_vendor(status_clone.vendor.into());
-        ui.set_audio_sink(status_clone.audio_sink.into());
+        let app_title = column![
+            text("Resonate")
+                .size(15.0)
+                .font(DEFAULT_FONT)
+                .color(p.text_primary),
+            text("Studio")
+                .size(11.5)
+                .font(DEFAULT_FONT)
+                .color(p.accent),
+        ]
+        .spacing(1);
 
-        ui.set_battery_percent(status_clone.battery_percent.unwrap_or(-1));
-        ui.set_battery_left(status_clone.battery_left.unwrap_or(-1));
-        ui.set_battery_right(status_clone.battery_right.unwrap_or(-1));
-        ui.set_battery_case(status_clone.battery_case.unwrap_or(-1));
-        ui.set_is_charging(status_clone.is_charging);
+        let brand_header = row![logo_icon, app_title]
+            .spacing(10)
+            .align_y(Alignment::Center)
+            .padding(Padding::from([14, 16]));
 
-        ui.set_in_ear_primary(status_clone.in_ear_primary.into());
-        ui.set_in_ear_secondary(status_clone.in_ear_secondary.into());
+        // Nav items
+        let tabs = [
+            (Page::Dashboard, "󰕾 Dashboard"),
+            (Page::Equalizer, "󰓃 Equalizer"),
+            (Page::Multipoint, "󰂯 Multipoint"),
+            (Page::Settings, "󰒓 Settings"),
+            (Page::Diagnostics, "󰚌 Diagnostics"),
+        ];
 
-        ui.set_noise_mode(status_clone.noise_mode.into());
+        let mut nav_col = column!().spacing(4).padding(Padding::from([8, 12]));
+        for (page, label) in tabs {
+            let is_selected = self.current_page == page;
+            let bg = if is_selected { p.accent } else { Color::TRANSPARENT };
+            let text_color = if is_selected { p.text_on_accent } else { p.text_secondary };
 
-        ui.set_bass_db(bass);
-        ui.set_treble_db(treble);
-
-        ui.set_mic_mode(status_clone.mic_mode.into());
-        ui.set_chime_volume(status_clone.chime_volume);
-        ui.set_standby_minutes(status_clone.standby_minutes);
-        ui.set_wear_sensitivity(
-            status_clone
-                .wear_sensitivity
-                .unwrap_or(if status_clone.ear_detection { 1 } else { -1 }),
-        );
-        ui.set_action_button(status_clone.action_button.into());
-
-        ui.set_auto_pause(status_clone.auto_pause);
-        ui.set_conv_aware(status_clone.conversation_awareness);
-        ui.set_one_bud_anc(status_clone.one_bud_anc);
-        ui.set_ear_detection(status_clone.ear_detection);
-    });
-}
-
-/// Refreshes the paired devices inventory from the D-Bus service, maintaining stable ordering.
-async fn refresh_devices_list(weak: &slint::Weak<MainWindow>, client: &ResonateDbusClient) {
-    if let Ok(devs) = client.list_devices().await {
-        let dev_entries: Vec<DeviceEntry> = devs
-            .into_iter()
-            .filter(|d| d.is_supported())
-            .map(|d| {
-                let vendor = d.vendor_display().into();
-                DeviceEntry {
-                    name: d.name.into(),
-                    address: d.address.into(),
-                    vendor,
-                    connected: d.connected,
-                    is_multipoint: false,
-                }
+            let btn = button(
+                text(label)
+                    .size(13.0)
+                    .font(DEFAULT_FONT)
+                    .color(text_color),
+            )
+            .width(Length::Fill)
+            .padding(Padding::from([8, 12]))
+            .style(move |_theme, status| button::Style {
+                background: Some(Background::Color(if is_selected {
+                    bg
+                } else if status == button::Status::Hovered {
+                    p.bg_card_hover
+                } else {
+                    Color::TRANSPARENT
+                })),
+                text_color,
+                border: Border {
+                    radius: 8.0.into(),
+                    ..Default::default()
+                },
+                shadow: iced::Shadow::default(),
+                snap: true,
             })
-            .collect();
+            .on_press(Message::SelectPage(page));
 
-        let _ = weak.upgrade_in_event_loop(move |ui| {
-            let model = Rc::new(VecModel::from(dev_entries));
-            ui.set_devices(ModelRc::from(model));
-        });
-    }
-}
-
-/// Refreshes the Bowers & Wilkins multipoint slots from the D-Bus service.
-async fn refresh_multipoint_slots(weak: &slint::Weak<MainWindow>, client: &ResonateDbusClient) {
-    if let Ok((true, json_str)) = client.get_multipoint().await
-        && let Ok(slots) =
-            serde_json::from_str::<Vec<resonate::gui::dbus::BwMultipointDeviceDto>>(&json_str)
-    {
-            let entries: Vec<DeviceEntry> = slots
-                .into_iter()
-                .map(|s| {
-                    let name = if s.name.is_empty() {
-                        format!("Slot #{}", s.id)
-                    } else {
-                        s.name
-                    };
-                    DeviceEntry {
-                        name: name.into(),
-                        address: s.address.into(),
-                        vendor: "Bowers & Wilkins".into(),
-                        connected: s.connected,
-                        is_multipoint: true,
-                    }
-                })
-                .collect();
-            let _ = weak.upgrade_in_event_loop(move |ui| {
-                let model = Rc::new(VecModel::from(entries));
-                ui.set_multipoint_slots(ModelRc::from(model));
-            });
-            return;
+            nav_col = nav_col.push(btn);
         }
-    let _ = weak.upgrade_in_event_loop(|ui| {
-        let model = Rc::new(VecModel::<DeviceEntry>::default());
-        ui.set_multipoint_slots(ModelRc::from(model));
-    });
-}
 
-/// Adds a log message to the log store and refreshes the Slint UI logs.
-fn add_log(
-    weak: &slint::Weak<MainWindow>,
-    logs_store: &Arc<Mutex<Vec<LogItem>>>,
-    msg: &str,
-    is_error: bool,
-) {
-    let mut guard = logs_store.lock().unwrap();
-    guard.push(LogItem {
-        time: current_time_str().into(),
-        message: msg.into(),
-        is_error,
-    });
-    // Keep max 100 log lines to preserve memory
-    if guard.len() > 100 {
-        guard.remove(0);
+        // Service indicator at bottom
+        let status_dot_color = if self.service_active { p.accent_green } else { p.danger };
+        let service_status_badge = container(
+            row![
+                container(Space::new())
+                    .width(Length::Fixed(6.0))
+                    .height(Length::Fixed(6.0))
+                    .style(move |_| container::Style {
+                        background: Some(Background::Color(status_dot_color)),
+                        border: Border {
+                            radius: 3.0.into(),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    }),
+                text(if self.service_active { "Daemon Running" } else { "Daemon Stopped" })
+                    .size(11.0)
+                    .font(DEFAULT_FONT)
+                    .color(p.text_muted),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .padding(Padding::from([12, 16]));
+
+        container(
+            column![
+                brand_header,
+                rule::horizontal(1).style(move |_| style::divider(&self.theme)),
+                nav_col,
+                Space::new().height(Length::Fill),
+                service_status_badge,
+            ],
+        )
+        .width(Length::Fixed(210.0))
+        .height(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(p.bg_sidebar)),
+            border: Border {
+                color: p.border_subtle,
+                width: 1.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .into()
     }
-    let snapshot = guard.clone();
-    drop(guard);
 
-    let _ = weak.upgrade_in_event_loop(move |ui| {
-        let model = Rc::new(VecModel::from(snapshot));
-        ui.set_logs(ModelRc::from(model));
-    });
-}
+    fn view_dashboard(&self) -> Element<'_, Message> {
+        let p = &self.theme.palette;
 
-/// Appends an action outcome log.
-fn log_action(
-    weak: &slint::Weak<MainWindow>,
-    logs_store: &Arc<Mutex<Vec<LogItem>>>,
-    msg: &str,
-    success: bool,
-) {
-    let msg_str = format!("{}: {}", if success { "OK" } else { "FAILED" }, msg);
-    add_log(weak, logs_store, &msg_str, !success);
+        let st = &self.status;
+        let is_connected = st.connected;
+
+        // Hero card
+        let hero_icon = container(
+            text(if is_connected { "󰋋" } else { "󰟎" })
+                .size(28.0)
+                .font(DEFAULT_FONT)
+                .color(if is_connected { p.accent } else { p.text_muted }),
+        )
+        .width(Length::Fixed(48.0))
+        .height(Length::Fixed(48.0))
+        .align_x(Horizontal::Center)
+        .align_y(Vertical::Center)
+        .style(move |_| style::tile(&self.theme));
+
+        let hero_title = column![
+            text(if !st.device_name.is_empty() {
+                &st.device_name
+            } else {
+                "No Headphones Connected"
+            })
+            .size(17.0)
+            .font(DEFAULT_FONT)
+            .color(p.text_primary),
+            row![
+                cquifw::status_pill(&self.theme, if is_connected { "Active Session" } else { "Disconnected" }, is_connected),
+                if !st.vendor.is_empty() {
+                    text(format!("• {}", st.vendor)).size(12.0).font(DEFAULT_FONT).color(p.text_muted)
+                } else {
+                    text("").size(0)
+                },
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        ]
+        .spacing(4);
+
+        let disconnect_btn = if is_connected {
+            cquifw::subtle_button(&self.theme, "Disconnect", Message::DisconnectDevice)
+        } else {
+            cquifw::primary_button(&self.theme, "Diagnostics", Message::SelectPage(Page::Diagnostics))
+        };
+
+        let hero_card = cquifw::card(
+            &self.theme,
+            row![hero_icon, hero_title, Space::new().width(Length::Fill), disconnect_btn]
+                .spacing(16)
+                .align_y(Alignment::Center),
+        );
+
+        // Battery telemetry cards
+        let mut battery_cards = row!().spacing(12);
+
+        if let Some(left) = st.battery_left {
+            let left_card = cquifw::card(
+                &self.theme,
+                column![
+                    text("Left Bud").size(12.0).font(DEFAULT_FONT).color(p.text_muted),
+                    row![
+                        text(format!("{left}%")).size(20.0).font(DEFAULT_FONT).color(p.text_primary),
+                        Space::new().width(Length::Fill),
+                        cquifw::battery_badge(&self.theme, left as u8, st.is_charging, false),
+                    ]
+                    .align_y(Alignment::Center),
+                ]
+                .spacing(6),
+            );
+            battery_cards = battery_cards.push(left_card);
+        }
+
+        if let Some(right) = st.battery_right {
+            let right_card = cquifw::card(
+                &self.theme,
+                column![
+                    text("Right Bud").size(12.0).font(DEFAULT_FONT).color(p.text_muted),
+                    row![
+                        text(format!("{right}%")).size(20.0).font(DEFAULT_FONT).color(p.text_primary),
+                        Space::new().width(Length::Fill),
+                        cquifw::battery_badge(&self.theme, right as u8, st.is_charging, false),
+                    ]
+                    .align_y(Alignment::Center),
+                ]
+                .spacing(6),
+            );
+            battery_cards = battery_cards.push(right_card);
+        }
+
+        if let Some(case) = st.battery_case {
+            let case_card = cquifw::card(
+                &self.theme,
+                column![
+                    text("Charging Case").size(12.0).font(DEFAULT_FONT).color(p.text_muted),
+                    row![
+                        text(format!("{case}%")).size(20.0).font(DEFAULT_FONT).color(p.text_primary),
+                        Space::new().width(Length::Fill),
+                        cquifw::battery_badge(&self.theme, case as u8, false, true),
+                    ]
+                    .align_y(Alignment::Center),
+                ]
+                .spacing(6),
+            );
+            battery_cards = battery_cards.push(case_card);
+        }
+
+        if st.battery_left.is_none() && st.battery_right.is_none() {
+            if let Some(pct) = st.battery_percent {
+                let main_bat = cquifw::card(
+                    &self.theme,
+                    column![
+                        text("Battery Telemetry").size(12.0).font(DEFAULT_FONT).color(p.text_muted),
+                        row![
+                            text(format!("{pct}%")).size(20.0).font(DEFAULT_FONT).color(p.text_primary),
+                            Space::new().width(Length::Fill),
+                            cquifw::battery_badge(&self.theme, pct as u8, st.is_charging, false),
+                        ]
+                        .align_y(Alignment::Center),
+                    ]
+                    .spacing(6),
+                );
+                battery_cards = battery_cards.push(main_bat);
+            }
+        }
+
+        // Active Noise Control selector
+        let current_anc_idx = match st.noise_mode.to_lowercase().as_str() {
+            "off" => 0,
+            "transparency" | "ambient" => 1,
+            "adaptive" => 2,
+            "anc" | "noise_cancelling" => 3,
+            _ => 0,
+        };
+
+        let anc_modes = ["Off", "Transparency", "Adaptive", "ANC"];
+        let anc_segmented = cquifw::segmented_bar(&self.theme, &anc_modes, current_anc_idx, |idx| {
+            let m = match idx {
+                0 => "off",
+                1 => "transparency",
+                2 => "adaptive",
+                3 => "anc",
+                _ => "off",
+            };
+            Message::SetAnc(m.to_string())
+        });
+
+        let anc_card = cquifw::card(
+            &self.theme,
+            column![
+                row![
+                    text("Active Noise Control")
+                        .size(14.5)
+                        .font(DEFAULT_FONT)
+                        .color(p.text_primary),
+                    Space::new().width(Length::Fill),
+                    text(&st.noise_mode).size(12.0).font(DEFAULT_FONT).color(p.accent),
+                ]
+                .align_y(Alignment::Center),
+                anc_segmented,
+            ]
+            .spacing(12),
+        );
+
+        // Smart Toggles section
+        let auto_pause_toggle = cquifw::setting_tile(
+            &self.theme,
+            "Smart Auto-Pause",
+            Some("Pauses playback when earbuds are removed"),
+            Some("󰏤"),
+            cquifw::toggle_switch(&self.theme, st.auto_pause, Message::SetAutoPause),
+        );
+
+        let conv_aware_toggle = cquifw::setting_tile(
+            &self.theme,
+            "Conversation Awareness",
+            Some("Lowers volume and enhances voices when speaking"),
+            Some("󰭹"),
+            cquifw::toggle_switch(&self.theme, st.conversation_awareness, Message::SetConversationAwareness),
+        );
+
+        let one_bud_toggle = cquifw::setting_tile(
+            &self.theme,
+            "Single-Bud ANC",
+            Some("Maintains noise cancellation when wearing one earbud"),
+            Some("󰋋"),
+            cquifw::toggle_switch(&self.theme, st.one_bud_anc, Message::SetOneBudAnc),
+        );
+
+        let wear_sensor_toggle = cquifw::setting_tile(
+            &self.theme,
+            "In-Ear Wear Detection",
+            Some("Uses capacitive sensors to detect on-head state"),
+            Some("󰈈"),
+            cquifw::toggle_switch(&self.theme, st.ear_detection, Message::SetWearSensor),
+        );
+
+        let main_col = column![
+            hero_card,
+            battery_cards,
+            anc_card,
+            auto_pause_toggle,
+            conv_aware_toggle,
+            one_bud_toggle,
+            wear_sensor_toggle,
+        ]
+        .spacing(16);
+
+        scrollable(main_col).into()
+    }
+
+    fn view_equalizer(&self) -> Element<'_, Message> {
+        let p = &self.theme.palette;
+
+        let canvas_widget = iced::widget::canvas(EqCanvas {
+            gains: self.eq_gains,
+            theme: self.theme.clone(),
+            on_change: Message::EqBandChanged,
+        })
+        .width(Length::Fill)
+        .height(Length::Fixed(220.0));
+
+        let canvas_card = cquifw::card(&self.theme, canvas_widget);
+
+        // Sliders row below canvas
+        let mut sliders_row = row!().spacing(16).width(Length::Fill);
+        for (idx, &freq) in BAND_FREQUENCIES.iter().enumerate() {
+            let gain = self.eq_gains[idx];
+            let gain_str = if gain > 0.0 {
+                format!("+{:.1}", gain)
+            } else {
+                format!("{:.1}", gain)
+            };
+
+            let s = slider(MIN_GAIN_DB..=MAX_GAIN_DB, gain, move |val| {
+                let rounded = (val * 2.0).round() / 2.0;
+                Message::EqBandChanged(idx, rounded)
+            })
+            .step(0.5_f32);
+
+            let col = column![
+                text(freq).size(12.0).font(DEFAULT_FONT).color(p.text_secondary),
+                s,
+                text(format!("{gain_str} dB"))
+                    .size(11.5)
+                    .font(DEFAULT_FONT)
+                    .color(p.accent),
+            ]
+            .spacing(8)
+            .align_x(Alignment::Center)
+            .width(Length::Fill);
+
+            sliders_row = sliders_row.push(col);
+        }
+
+        let sliders_card = cquifw::card(&self.theme, sliders_row);
+
+        // Presets buttons row
+        let presets = ["Flat", "Bass Boost", "Vocal", "Treble Boost", "Acoustic"];
+        let mut presets_row = row!().spacing(8).align_y(Alignment::Center);
+        for preset in presets {
+            let is_active = self.status.equalizer_preset == preset;
+            let btn = if is_active {
+                cquifw::primary_button(&self.theme, preset, Message::ApplyEqPreset(preset))
+            } else {
+                cquifw::subtle_button(&self.theme, preset, Message::ApplyEqPreset(preset))
+            };
+            presets_row = presets_row.push(btn);
+        }
+
+        presets_row = presets_row.push(Space::new().width(Length::Fill));
+        presets_row = presets_row.push(cquifw::ghost_button(
+            &self.theme,
+            text("Reset").size(12.5).color(p.danger),
+            Message::ApplyEqPreset("Flat"),
+        ));
+
+        let presets_card = cquifw::card(
+            &self.theme,
+            column![
+                text("Equalizer Presets")
+                    .size(13.5)
+                    .font(DEFAULT_FONT)
+                    .color(p.text_primary),
+                presets_row,
+            ]
+            .spacing(10),
+        );
+
+        let page_col = column![
+            canvas_card,
+            sliders_card,
+            presets_card,
+        ]
+        .spacing(16);
+
+        scrollable(page_col).into()
+    }
+
+    fn view_multipoint(&self) -> Element<'_, Message> {
+        let p = &self.theme.palette;
+
+        let info_card = cquifw::card(
+            &self.theme,
+            row![
+                text("󰂯").size(24.0).font(DEFAULT_FONT).color(p.accent),
+                column![
+                    text("Multipoint & Paired Devices")
+                        .size(14.5)
+                        .font(DEFAULT_FONT)
+                        .color(p.text_primary),
+                    text("Manage active connections across phones, laptops, and tablets")
+                        .size(12.0)
+                        .font(DEFAULT_FONT)
+                        .color(p.text_muted),
+                ]
+                .spacing(2),
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center),
+        );
+
+        let mut devices_col = column!().spacing(10);
+
+        if self.paired_devices.is_empty() {
+            devices_col = devices_col.push(cquifw::empty_state(
+                &self.theme,
+                "󰂲",
+                "No paired Bluetooth headphones found",
+            ));
+        } else {
+            for dev in &self.paired_devices {
+                let addr = dev.address.clone();
+                let is_conn = dev.connected;
+
+                let row_item = row![
+                    container(
+                        text("󰋋").size(20.0).font(DEFAULT_FONT).color(if is_conn { p.accent } else { p.text_muted }),
+                    )
+                    .width(Length::Fixed(36.0))
+                    .height(Length::Fixed(36.0))
+                    .align_x(Horizontal::Center)
+                    .align_y(Vertical::Center)
+                    .style(move |_| style::tile(&self.theme)),
+                    column![
+                        text(&dev.name).size(14.0).font(DEFAULT_FONT).color(p.text_primary),
+                        row![
+                            text(&dev.address).size(11.0).font(DEFAULT_FONT).color(p.text_muted),
+                            text(format!("• {}", dev.vendor_display())).size(11.0).font(DEFAULT_FONT).color(p.text_muted),
+                        ]
+                        .spacing(8),
+                    ]
+                    .spacing(2),
+                    Space::new().width(Length::Fill),
+                    cquifw::status_pill(&self.theme, if is_conn { "Connected" } else { "Paired" }, is_conn),
+                    if is_conn {
+                        cquifw::subtle_button(&self.theme, "Disconnect", Message::DisconnectDevice)
+                    } else {
+                        cquifw::primary_button(&self.theme, "Connect", Message::ConnectDevice(addr))
+                    },
+                ]
+                .spacing(12)
+                .align_y(Alignment::Center);
+
+                devices_col = devices_col.push(cquifw::card(&self.theme, row_item));
+            }
+        }
+
+        let page_col = column![info_card, devices_col].spacing(16);
+        scrollable(page_col).into()
+    }
+
+    fn view_settings(&self) -> Element<'_, Message> {
+        let p = &self.theme.palette;
+        let st = &self.status;
+
+        // Action button mapping selector
+        let current_action_idx = match st.action_button.as_str() {
+            "anc" => 0,
+            "assistant" => 1,
+            _ => 0,
+        };
+        let action_segmented = cquifw::segmented_bar(
+            &self.theme,
+            &["Cycle ANC Modes", "Voice Assistant"],
+            current_action_idx,
+            |idx| {
+                let a = match idx {
+                    0 => "anc",
+                    1 => "assistant",
+                    _ => "anc",
+                };
+                Message::SetActionButton(a.to_string())
+            },
+        );
+        let action_btn_tile = cquifw::setting_tile(
+            &self.theme,
+            "Custom Action Button",
+            Some("Behavior of the physical hardware button on your headphones"),
+            Some("󰍜"),
+            action_segmented,
+        );
+
+        // Chime Volume slider
+        let chime_vol = st.chime_volume.clamp(0, 100) as u8;
+        let chime_slider = row![
+            slider(0..=100, chime_vol, Message::SetChimeVolume).width(Length::Fixed(140.0)),
+            text(format!("{chime_vol}%")).size(12.0).font(DEFAULT_FONT).color(p.accent),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center);
+
+        let chime_tile = cquifw::setting_tile(
+            &self.theme,
+            "Feedback Chime Volume",
+            Some("Volume of sound cues when toggling ANC or power"),
+            Some("󰕿"),
+            chime_slider,
+        );
+
+        // Standby Sleep Timer
+        let standby_options = ["Never", "5m", "15m", "30m", "1h"];
+        let standby_segmented = cquifw::segmented_bar(
+            &self.theme,
+            &standby_options,
+            0,
+            |idx| {
+                let val = match idx {
+                    0 => "never",
+                    1 => "5m",
+                    2 => "15m",
+                    3 => "30m",
+                    4 => "1h",
+                    _ => "never",
+                };
+                Message::SetStandby(val.to_string())
+            },
+        );
+        let standby_tile = cquifw::setting_tile(
+            &self.theme,
+            "Auto-Standby Sleep Timer",
+            Some("Powers down headphones when no audio is played"),
+            Some("󰒲"),
+            standby_segmented,
+        );
+
+        // Microphone Mode
+        let mic_options = ["Auto", "Left Earbud", "Right Earbud"];
+        let mic_segmented = cquifw::segmented_bar(
+            &self.theme,
+            &mic_options,
+            0,
+            |idx| {
+                let m = match idx {
+                    0 => "auto",
+                    1 => "left",
+                    2 => "right",
+                    _ => "auto",
+                };
+                Message::SetMicrophoneMode(m.to_string())
+            },
+        );
+        let mic_tile = cquifw::setting_tile(
+            &self.theme,
+            "Microphone Earbud Selection",
+            Some("Selects which earbud's microphone handles calls and voice"),
+            Some("󰍬"),
+            mic_segmented,
+        );
+
+        let page_col = column![
+            action_btn_tile,
+            chime_tile,
+            standby_tile,
+            mic_tile,
+        ]
+        .spacing(14);
+
+        scrollable(page_col).into()
+    }
+
+    fn view_diagnostics(&self) -> Element<'_, Message> {
+        let p = &self.theme.palette;
+
+        // Daemon supervisor card
+        let service_badge_color = if self.service_active { p.accent_green } else { p.danger };
+        let service_card = cquifw::card(
+            &self.theme,
+            column![
+                row![
+                    container(
+                        text("󰚌").size(22.0).font(DEFAULT_FONT).color(p.accent),
+                    )
+                    .width(Length::Fixed(40.0))
+                    .height(Length::Fixed(40.0))
+                    .align_x(Horizontal::Center)
+                    .align_y(Vertical::Center)
+                    .style(move |_| style::tile(&self.theme)),
+                    column![
+                        text("resonate.service (systemd unit)")
+                            .size(14.5)
+                            .font(DEFAULT_FONT)
+                            .color(p.text_primary),
+                        text(&self.service_status_str)
+                            .size(12.0)
+                            .font(DEFAULT_FONT)
+                            .color(service_badge_color),
+                    ]
+                    .spacing(2),
+                    Space::new().width(Length::Fill),
+                    if self.service_active {
+                        row![
+                            cquifw::subtle_button(&self.theme, "Restart", Message::RestartDaemon),
+                            cquifw::subtle_button(&self.theme, "Stop", Message::StopDaemon),
+                        ]
+                        .spacing(8)
+                    } else {
+                        row![
+                            cquifw::primary_button(&self.theme, "Start Service", Message::StartDaemon),
+                        ]
+                    },
+                ]
+                .align_y(Alignment::Center),
+            ]
+            .spacing(12),
+        );
+
+        // Event log card
+        let mut logs_col = column!().spacing(6);
+        for entry in self.logs.iter().rev() {
+            let log_color = if entry.is_error { p.danger } else { p.text_secondary };
+            let log_item = row![
+                text(&entry.time)
+                    .size(11.0)
+                    .font(DEFAULT_FONT)
+                    .color(p.text_muted),
+                text(&entry.message)
+                    .size(12.0)
+                    .font(DEFAULT_FONT)
+                    .color(log_color),
+            ]
+            .spacing(12);
+            logs_col = logs_col.push(log_item);
+        }
+
+        let logs_container = container(scrollable(logs_col).height(Length::Fixed(280.0)))
+            .padding(12)
+            .width(Length::Fill)
+            .style(move |_| style::tile(&self.theme));
+
+        let logs_card = cquifw::card(
+            &self.theme,
+            column![
+                text("Live Diagnostic Event Logs")
+                    .size(14.0)
+                    .font(DEFAULT_FONT)
+                    .color(p.text_primary),
+                logs_container,
+            ]
+            .spacing(10),
+        );
+
+        let page_col = column![service_card, logs_card].spacing(16);
+        scrollable(page_col).into()
+    }
 }

@@ -136,6 +136,14 @@ Configurable `SettingId` values:
 | `0x28` | `ConvAware` | `1 = Enabled`, `2 = Disabled` |
 | `0x29` | `AdaptiveVolume` | `0..=100` (Dynamic attenuation baseline) |
 
+#### Opcode `0x1A`: Device Rename
+Writes a custom UTF-8 accessory name directly to Apple AirPods / Beats onboard flash memory:
+```
+[0x04, 0x00, 0x04, 0x00, 0x1A, 0x00, 0x01, LenLo, LenHi, UTF8Bytes...]
+```
+- **`LenLo`, `LenHi`**: Unsigned 16-bit little-endian byte length of the UTF-8 string (no trailing NUL terminator).
+- Resonate also updates BlueZ `org.bluez.Device1.Alias` over the system D-Bus so the new name appears immediately across Linux desktops without requiring Bluetooth re-pairing.
+
 ---
 
 ## 2. Bowers & Wilkins BLE RPC Protocol
@@ -154,30 +162,22 @@ Bowers & Wilkins headphones (Px7 S2, Px7 S2e, Px8, Px7 S3, PI5, PI7) expose a cu
 
 ### 2.2 RPC Frame Layout
 
-Each message consists of an 8-byte binary framing header followed by a **MessagePack (rmp)** encoded payload:
+Frames use a compact binary header with a **MessagePack (rmp)** encoded payload when present:
 
-```
- 0                   1                   2                   3
- 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1
-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
-|  Msg Type     |  Sequence     |  Command ID   |  Namespace    |
-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
-|  Error Code   |  Reserved/Flags|   Payload Length (16-bit LE) |
-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
-|                                                               |
-|        MessagePack Serialized Payload (Variable Length)       |
-|                                                               |
-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
-```
+- **Outgoing Requests** (prefixed with a 1-byte packet length excluding the length byte itself):
+  - Without payload: `[0x04, 0x0B, 0x12, cmd_id, namespace]`
+  - With payload: `[packet_size, 0x0B, 0x92, cmd_id, namespace, len_lo, len_hi, msgpack_payload...]` (`packet_size = 6 + payload_len`)
+- **Incoming RPC Responses**:
+  - Without payload (`0x120C` LE): `[0x0C, 0x12, cmd_id, namespace, err_lo, err_hi]`
+  - With payload (`0x920C` LE): `[0x0C, 0x92, cmd_id, namespace, err_lo, err_hi, len_lo, len_hi, msgpack_payload...]`
+- **Incoming Event Notifications**:
+  - Without payload (`0x120D` LE): `[0x0D, 0x12, cmd_id, namespace]`
+  - With payload (`0x920D` LE): `[0x0D, 0x92, cmd_id, namespace, len_lo, len_hi, msgpack_payload...]`
 
-- **Msg Type**:
-  - `0x00`: Request with payload
-  - `0x0B`: Request without payload
-  - `0x0C`: RPC Response
-  - `0x0D`: Asynchronous Event Notification
-- **Sequence**: Monotonically incrementing byte (`0x00..=0xFF`).
+Field notes:
+- **Flags/Type**: `0x12` indicates no MessagePack payload; `0x92` indicates a 16-bit LE payload length and MessagePack body follow.
 - **Command ID & Namespace**: Command pair identifying the RPC function.
-- **Error Code**: `0x00` on success; non-zero on failure (e.g. `0x06` = invalid parameter).
+- **Error Code** (responses only): `u16` little-endian (`0` on success; non-zero on failure, e.g. `6` = invalid parameter, `3` = busy/retry).
 - **Payload Length**: 16-bit unsigned integer formatted little-endian.
 
 ---
@@ -237,7 +237,7 @@ Firmware implementations differ in wire enum values for ANC across hardware revi
 | **`OriginalPx8`** | Px7 S2, Px7 S2e, Px8 | `1` | `2` | `3` |
 
 > [!IMPORTANT]
-> Sending `0` to Px8 or Px7 S2/S2e results in device error `6` (Invalid argument). Resonate automatically inspects the device model and applies the correct wire profile.
+> Sending `0` to Px8 or Px7 S2/S2e results in device error `6` (Invalid argument). BWRPC supports only three ANC modes (`Off`, `NoiseCancellation`, and `PassThrough`; there is no separate `"wind"` mode — some firmware versions ignore wire `4` with a no-op ack). Resonate inspects the device model to select the initial profile, auto-corrects the wire profile if error `6` is encountered, and confirms `*_SET` changes via a `200 ms` delayed read-back of the matching `*_GET` command.
 
 ---
 
@@ -264,21 +264,22 @@ To retrieve the paired device inventory:
 
 ---
 
-### 2.7 Multipoint Connect & Disconnect Commands
+### 2.7 Setter Confirmation & Multipoint Commands
 
-To connect to or disconnect from a paired device:
-1. Resonate builds a BWRPC request for `PAIRED_DEVICE_CONNECT` (`0x05:0x05`) or `PAIRED_DEVICE_DISCONNECT` (`0x05:0x06`) with the target slot index serialized as a MsgPack `u8`.
-2. When the headphone firmware replies with success, Resonate waits 300 ms and re-queries `0x05:0x0B` to refresh the paired device state cache.
+- **Setter Read-Back Timing**: After a BWRPC setter (`ANC_SET`, `BASS_SET`, `TREBLE_SET`, `EQ_SET`, `SLEEP_SET`, `BUTTON_SET`, `WEAR_SET`, `WEAR_SENSITIVITY_SET`) returns an error code of `0`, Resonate waits `250 ms` before issuing the corresponding `*_GET` read-back (retrying on device error `3`, up to 3 attempts total) so firmware state has settled. Note that setter `RESP` payloads are command acknowledgments (e.g., `0xC3` `true` on `ANC_SET`/`WEAR_SET`), not settled feature state — only `*_GET` responses and `0x0D` notifications update runtime state.
+- **Multipoint Connect & Disconnect**:
+  1. Resonate builds a BWRPC request for `PAIRED_DEVICE_CONNECT` (`0x05:0x05`) or `PAIRED_DEVICE_DISCONNECT` (`0x05:0x06`) with the target slot index serialized as a MsgPack `u8`.
+  2. When the headphone firmware replies with success, Resonate waits `300 ms` and re-queries `0x05:0x0B` to refresh the paired device state cache.
 
 ---
 
-### 2.8 Wear Sensor Telemetry & Sensitivity
+### 2.8 Wear Sensor Control & Sensitivity
 
-- **Real-Time Asynchronous Notifications**: The firmware emits notifications on `0x0A:0x01` / `0x0A:0x02` carrying a boolean (`true` = on-head, `false` = off-head). Resonate updates runtime state `in_ear` and triggers `AutoPauseCoordinator::on_wear_sensor_update` with a 400 ms debounce window to avoid spurious pause/resume triggers.
-- **Wear Sensitivity**: Queried with `0x0A:0x03` and set with `0x0A:0x04`:
-  - `0`: Low sensitivity
-  - `1`: Normal / Medium sensitivity
-  - `2`: High sensitivity
+- **Wear Sensor Enable / Disable**: Queried with `0x0A:0x01` and toggled with `0x0A:0x02` carrying a MessagePack boolean (`true` = enabled, `false` = disabled). On Px7 S2e / Original Px8, `0x0A:0x02` replies with MessagePack `true` (`0xC3`) as a command acknowledgment regardless of whether `true` or `false` was written, and `0x0A:0x01` may return device error `3` (busy) for `~100–250 ms` while applying `false` before settling to `false`. B&W firmware handles playback auto-pause/resume internally when wear sensor is enabled.
+- **Wear Sensitivity**: Queried with `0x0A:0x03` and set with `0x0A:0x04` using MessagePack integer wire values `1..=3` (`0` and `4` return device error `2`):
+  - `1`: Low sensitivity
+  - `2`: Normal / Medium sensitivity
+  - `3`: High sensitivity
 
 ---
 

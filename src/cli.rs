@@ -71,12 +71,12 @@ pub enum Commands {
     #[command(about = "Disconnect active headphone session")]
     Disconnect,
 
-    /// Get or set Active Noise Cancellation / Listening mode (off, anc, ambient, adaptive, wind).
+    /// Get or set Active Noise Cancellation / Listening mode (off, anc, transparency/ambient, adaptive, toggle, get).
     #[command(
-        about = "Get or set Active Noise Cancellation / Listening mode (off, anc, ambient, adaptive, wind)"
+        about = "Get or set Active Noise Cancellation / Listening mode (off, anc, transparency/ambient, adaptive, toggle, get)"
     )]
     Anc {
-        /// Desired listening mode.
+        /// Desired listening mode (`off`, `anc`, `transparency`/`ambient`, `adaptive`, `toggle`, `get`).
         mode: Option<String>,
     },
 
@@ -88,10 +88,10 @@ pub enum Commands {
         args: Vec<String>,
     },
 
-    /// Get or set in-ear / wear detection and sensitivity (on, off, low, medium, high).
+    /// Get or set in-ear / wear detection and sensitivity (on, off, low, normal/medium, high).
     #[command(about = "Get or set in-ear / wear detection and sensitivity")]
     WearSensor {
-        /// Action (`"on"`, `"off"`, `"low"`, `"medium"`, `"high"`, or omit to inspect).
+        /// Action (`"on"`, `"off"`, `"low"`, `"normal"`, `"medium"`, `"high"`, or omit to inspect).
         action: Option<String>,
     },
 
@@ -131,17 +131,24 @@ pub enum Commands {
     },
 
     /// Get or set standby / auto-power off timer (B&W).
-    #[command(about = "Get or set standby / auto-power off timer (B&W)")]
+    #[command(about = "Get or set standby / auto-power off timer (B&W; omit to query)")]
     Standby {
-        /// Standby timeout value in minutes or preset name.
+        /// Standby timeout value in minutes or preset name (omit to query).
         val: Option<String>,
     },
 
-    /// Remap action button function (B&W: anc, voice).
-    #[command(about = "Remap action button function (B&W: anc, voice)")]
+    /// Get or remap action button function (B&W: anc, voice).
+    #[command(about = "Get or remap action button function (B&W: anc, voice; omit to query)")]
     Button {
-        /// Action button mapping (`"anc"`, `"voice"`).
+        /// Action button mapping (`"anc"`, `"voice"`, or omit to query).
         action: Option<String>,
+    },
+
+    /// Rename the connected headphone.
+    #[command(about = "Rename the connected headphone")]
+    Rename {
+        /// New headphone name (omit to display current device name).
+        name: Vec<String>,
     },
 
     /// Show battery percentage and charging status.

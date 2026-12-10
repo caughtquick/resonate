@@ -32,6 +32,8 @@ pub struct ResonateState {
     pub connection_state: String,
     /// Friendly product or alias name of the active device.
     pub device_name: String,
+    /// Resolved hardware model name (e.g. `"AirPods Pro (2nd gen, USB-C)"` or `"Px7 S2e"`).
+    pub model_name: String,
     /// Hardware manufacturer name (`"Apple"`, `"Bowers & Wilkins"`, or `"Unknown"`).
     pub vendor: String,
     /// Overall or single battery percentage (-1 if unavailable).
@@ -70,10 +72,18 @@ pub struct ResonateState {
     pub equalizer_preset: String,
     /// Current Linux default audio sink name (e.g. `"bluez_output.6C_12_70_3F_8E_AE.a2dp-sink"`).
     pub audio_sink: String,
-    /// Wear sensor sensitivity level for Bowers & Wilkins (0 = Low, 1 = Normal/Medium, 2 = High, -1 if unavailable).
+    /// Wear sensor sensitivity level for Bowers & Wilkins (1 = Low, 2 = Normal, 3 = High, -1 if unavailable).
     pub wear_sensitivity: i32,
     /// Physical quick action button function (`"anc"` or `"voice"`).
     pub action_button: String,
+    /// Bowers & Wilkins equalizer capability mode (`""`, `"tone"`, or `"5band"`).
+    pub bw_eq_mode: String,
+    /// Bowers & Wilkins bass tone control in tenths of a dB (`-60..=60`).
+    pub bw_bass: Option<i32>,
+    /// Bowers & Wilkins treble tone control in tenths of a dB (`-60..=60`).
+    pub bw_treble: Option<i32>,
+    /// Bowers & Wilkins 5-band equalizer gains in tenths of a dB (`-60..=60`).
+    pub bw_eq_bands: Option<Vec<i32>>,
 }
 
 /// D-Bus interface implementation for `org.headbridge.Manager`.
@@ -106,6 +116,12 @@ impl ResonateDbusManager {
     #[zbus(property)]
     async fn device_name(&self) -> String {
         self.manager.state.read().await.device_name.clone()
+    }
+
+    /// Resolved hardware model name.
+    #[zbus(property)]
+    async fn model_name(&self) -> String {
+        self.manager.state.read().await.model_name.clone()
     }
 
     /// Identified manufacturer vendor name.
@@ -222,7 +238,7 @@ impl ResonateDbusManager {
         self.manager.state.read().await.audio_sink.clone()
     }
 
-    /// Wear sensor sensitivity level for Bowers & Wilkins (0 = Low, 1 = Normal/Medium, 2 = High, -1 if unavailable).
+    /// Wear sensor sensitivity level for Bowers & Wilkins (1 = Low, 2 = Normal, 3 = High, -1 if unavailable).
     #[zbus(property)]
     async fn wear_sensitivity(&self) -> i32 {
         self.manager.state.read().await.wear_sensitivity
@@ -417,5 +433,15 @@ impl ResonateDbusManager {
             .spawn(async move { mgr.set_action_button(&action).await })
             .await
             .unwrap_or_else(|e| (false, format!("Error: {}", e)))
+    }
+
+    /// Renames the connected headphone (Apple AAP flash + BlueZ Alias, or BlueZ Alias on B&W).
+    async fn rename(&self, name: String) -> (bool, String) {
+        let mgr = self.manager.clone();
+        self.manager
+            .handle
+            .spawn(async move { mgr.rename_device(&name).await })
+            .await
+            .unwrap_or_else(|e| (false, format!("Tokio runtime spawn error: {}", e)))
     }
 }

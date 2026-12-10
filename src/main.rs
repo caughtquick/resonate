@@ -74,13 +74,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     "install" => {
                         let home = std::env::var("HOME").unwrap_or_default();
-                        let cargo_bin = format!("{}/.cargo/bin/resonate", home);
-                        let exec_target = if std::path::Path::new(&cargo_bin).exists() {
-                            "%h/.cargo/bin/resonate".to_string()
+                        let local_bin = format!("{}/.local/bin/resonate", home);
+                        let exec_target = if std::path::Path::new(&local_bin).exists() {
+                            "%h/.local/bin/resonate".to_string()
                         } else {
                             std::env::current_exe()
                                 .map(|p| p.display().to_string())
-                                .unwrap_or_else(|_| "%h/.cargo/bin/resonate".to_string())
+                                .unwrap_or_else(|_| "%h/.local/bin/resonate".to_string())
                         };
 
                         let service_content = format!(
@@ -167,6 +167,7 @@ WantedBy=default.target
                 state.clone(),
                 tokio::runtime::Handle::current(),
             ));
+            device_mgr.set_verbose(cli.verbose);
             let dbus_mgr = ResonateDbusManager::new(device_mgr.clone());
 
             let _conn = zbus::connection::Builder::session()?
@@ -383,9 +384,11 @@ WantedBy=default.target
                             }
                             Ok((false, err_msg)) => {
                                 eprintln!("Multipoint query failed: {}", err_msg);
+                                std::process::exit(1);
                             }
                             Err(e) => {
                                 eprintln!("Multipoint D-Bus call failed: {}", e);
+                                std::process::exit(1);
                             }
                         }
                     }
@@ -400,6 +403,7 @@ WantedBy=default.target
                 return Ok(());
             }
             eprintln!("Resonate daemon is not running.");
+            std::process::exit(1);
         }
 
         Commands::Connect { target } => {
@@ -450,9 +454,17 @@ WantedBy=default.target
             match res {
                 Ok((success, msg)) => {
                     if cli.json {
-                        println!(r#"{{"success":{},"message":"{}"}}"#, success, msg);
-                    } else {
+                        println!(
+                            "{}",
+                            serde_json::json!({ "success": success, "message": msg })
+                        );
+                    } else if success {
                         println!("{}", msg);
+                    } else {
+                        eprintln!("{}", msg);
+                    }
+                    if !success {
+                        std::process::exit(1);
                     }
                 }
                 Err(e) => {
@@ -503,22 +515,34 @@ WantedBy=default.target
                         println!("=== Resonate Status ===");
                         if let Ok(val) = serde_json::from_str::<serde_json::Value>(&status) {
                             if val["connected"].as_bool().unwrap_or(false) {
+                                let vendor = val["vendor"].as_str().unwrap_or("");
+                                let conn_state = val["connectionState"].as_str().unwrap_or("");
+                                let is_charging = val["isCharging"].as_bool().unwrap_or(false);
                                 println!(
                                     "Device:      {}",
                                     val["deviceName"].as_str().unwrap_or("")
                                 );
-                                println!("Vendor:      {}", val["vendor"].as_str().unwrap_or(""));
+                                println!("Vendor:      {}", vendor);
+                                if !conn_state.is_empty() {
+                                    println!("Connection:  {}", conn_state);
+                                }
                                 if let Some(pct) = val["batteryPercent"].as_i64() {
-                                    println!("Battery:     {}%", pct);
+                                    println!(
+                                        "Battery:     {}%{}",
+                                        pct,
+                                        if is_charging { " (Charging)" } else { "" }
+                                    );
                                 }
-                                if let Some(left) = val["batteryLeft"].as_i64() {
-                                    println!("  Left Bud:  {}%", left);
-                                }
-                                if let Some(right) = val["batteryRight"].as_i64() {
-                                    println!("  Right Bud: {}%", right);
-                                }
-                                if let Some(case) = val["batteryCase"].as_i64() {
-                                    println!("  Case:      {}%", case);
+                                if vendor != "Bowers & Wilkins" {
+                                    if let Some(left) = val["batteryLeft"].as_i64() {
+                                        println!("  Left Bud:  {}%", left);
+                                    }
+                                    if let Some(right) = val["batteryRight"].as_i64() {
+                                        println!("  Right Bud: {}%", right);
+                                    }
+                                    if let Some(case) = val["batteryCase"].as_i64() {
+                                        println!("  Case:      {}%", case);
+                                    }
                                 }
                                 println!(
                                     "ANC Mode:    {}",
@@ -529,42 +553,79 @@ WantedBy=default.target
                                 {
                                     println!("Equalizer:   {}", eq);
                                 }
-                                if let Some(in_ear) = val["inEar"].as_bool() {
-                                    println!(
-                                        "In-Ear:      {}",
-                                        if in_ear {
-                                            "Detected (wearing)"
+                                if vendor == "Bowers & Wilkins" {
+                                    if let Some(mins) = val["standbyMinutes"].as_i64() {
+                                        if mins <= 0 {
+                                            println!("Standby:     Never");
                                         } else {
-                                            "Not worn"
+                                            println!("Standby:     {} min", mins);
                                         }
-                                    );
-                                    let p = val["inEarPrimary"].as_str().unwrap_or("");
-                                    let s = val["inEarSecondary"].as_str().unwrap_or("");
-                                    if !p.is_empty() && !s.is_empty() {
-                                        println!("  Primary:   {}", p);
-                                        println!("  Secondary: {}", s);
                                     }
-                                } else if let Some(ear) = val["earDetection"].as_bool() {
+                                    let btn = val["actionButton"].as_str().unwrap_or("anc");
                                     println!(
-                                        "In-Ear:      {}",
-                                        if ear {
-                                            "Detected (wearing)"
+                                        "Action Btn:  {}",
+                                        if btn == "voice" {
+                                            "Voice Assistant"
                                         } else {
-                                            "Not worn"
+                                            "Cycle ANC Modes"
                                         }
                                     );
-                                }
-                                if let Some(ap) = val["autoPause"].as_bool() {
-                                    println!(
-                                        "Auto-Pause:  {}",
-                                        if ap { "Enabled" } else { "Disabled" }
-                                    );
-                                }
-                                if let Some(conv) = val["conversationAwareness"].as_bool() {
-                                    println!(
-                                        "Conv Aware:  {}",
-                                        if conv { "Enabled" } else { "Disabled" }
-                                    );
+                                    if let Some(ear) = val["earDetection"].as_bool() {
+                                        println!(
+                                            "Wear Sensor: {}",
+                                            if ear { "Enabled" } else { "Disabled" }
+                                        );
+                                    }
+                                    if let Some(sens) = val["wearSensitivity"].as_i64()
+                                        && let Some(label) =
+                                            resonate::protocols::bw::format_bw_wear_sensitivity(
+                                                sens as i32,
+                                            )
+                                    {
+                                        println!("Wear Sens:   {}", label);
+                                    }
+                                } else {
+                                    if let Some(in_ear) = val["inEar"].as_bool() {
+                                        println!(
+                                            "In-Ear:      {}",
+                                            if in_ear {
+                                                "Detected (wearing)"
+                                            } else {
+                                                "Not worn"
+                                            }
+                                        );
+                                        let p = val["inEarPrimary"].as_str().unwrap_or("");
+                                        let s = val["inEarSecondary"].as_str().unwrap_or("");
+                                        if !p.is_empty() && !s.is_empty() {
+                                            println!("  Primary:   {}", p);
+                                            println!("  Secondary: {}", s);
+                                        }
+                                    } else if let Some(ear) = val["earDetection"].as_bool() {
+                                        println!(
+                                            "In-Ear:      {}",
+                                            if ear {
+                                                "Detected (wearing)"
+                                            } else {
+                                                "Not worn"
+                                            }
+                                        );
+                                    }
+                                    if let Some(ap) = val["autoPause"].as_bool() {
+                                        println!(
+                                            "Auto-Pause:  {}",
+                                            if ap { "Enabled" } else { "Disabled" }
+                                        );
+                                    }
+                                    if let Some(conv) = val["conversationAwareness"].as_bool() {
+                                        println!(
+                                            "Conv Aware:  {}",
+                                            if conv { "Enabled" } else { "Disabled" }
+                                        );
+                                    }
+                                    let mic = val["micMode"].as_str().unwrap_or("");
+                                    if !mic.is_empty() {
+                                        println!("Mic Mode:    {}", mic);
+                                    }
                                 }
                             } else {
                                 println!("No supported headphones currently connected.");
@@ -584,6 +645,7 @@ WantedBy=default.target
                     "Resonate daemon is not running. Please start it with 'resonate daemon'."
                 );
             }
+            std::process::exit(1);
         }
 
         Commands::Battery => {
@@ -614,7 +676,11 @@ WantedBy=default.target
                         );
                     } else {
                         println!("=== Battery Telemetry ===");
-                        println!("Overall:  {}%", val["batteryPercent"]);
+                        if let Some(pct) = val["batteryPercent"].as_i64() {
+                            println!("Overall:  {}%", pct);
+                        } else {
+                            println!("Overall:  Unknown");
+                        }
                         if let Some(l) = val["batteryLeft"].as_i64() {
                             println!("Left:     {}%", l);
                         }
@@ -624,12 +690,16 @@ WantedBy=default.target
                         if let Some(c) = val["batteryCase"].as_i64() {
                             println!("Case:     {}%", c);
                         }
-                        println!("Charging: {}", val["isCharging"]);
+                        println!(
+                            "Charging: {}",
+                            val["isCharging"].as_bool().unwrap_or(false)
+                        );
                     }
                     return Ok(());
                 }
             }
             eprintln!("Resonate daemon is not running.");
+            std::process::exit(1);
         }
 
         Commands::Anc { mode } => {
@@ -642,41 +712,84 @@ WantedBy=default.target
                 )
                 .await
             {
+                if let Some(ref m) = mode
+                    && (m.eq_ignore_ascii_case("get") || m.eq_ignore_ascii_case("status"))
+                {
+                    match proxy.call::<_, _, String>("GetStatus", &()).await {
+                        Ok(s) => {
+                            let v: serde_json::Value = serde_json::from_str(&s).unwrap_or_default();
+                            let current = v["noiseMode"].as_str().unwrap_or("off");
+                            let vendor = v["vendor"].as_str().unwrap_or("");
+                            if cli.json {
+                                println!(
+                                    "{}",
+                                    serde_json::json!({
+                                        "noiseMode": current,
+                                        "vendor": vendor
+                                    })
+                                );
+                            } else {
+                                println!("ANC Mode: {}", current);
+                            }
+                        }
+                        Err(e) => {
+                            eprintln!("Failed to query ANC mode: {}", e);
+                            std::process::exit(1);
+                        }
+                    }
+                    return Ok(());
+                }
+
                 let target_mode = match mode.as_deref() {
                     Some("toggle") | None => {
                         let status_res: Result<String, _> = proxy.call("GetStatus", &()).await;
-                        let current = match status_res {
+                        let (current, vendor) = match status_res {
                             Ok(s) => {
                                 let v: serde_json::Value =
                                     serde_json::from_str(&s).unwrap_or_default();
-                                v["noiseMode"].as_str().unwrap_or("off").to_string()
+                                (
+                                    v["noiseMode"].as_str().unwrap_or("off").to_string(),
+                                    v["vendor"].as_str().unwrap_or("").to_string(),
+                                )
                             }
-                            Err(_) => "off".to_string(),
+                            Err(_) => ("off".to_string(), String::new()),
                         };
-                        match current.as_str() {
-                            "anc" => "ambient".to_string(),
-                            "ambient" => "off".to_string(),
-                            _ => "anc".to_string(),
-                        }
+                        next_anc_toggle_mode(&current, &vendor).to_string()
                     }
                     Some(m) => m.to_string(),
                 };
 
-                let res: Result<(bool, String), _> = proxy.call("SetAnc", &(target_mode,)).await;
+                let res: Result<(bool, String), _> =
+                    proxy.call("SetAnc", &(target_mode.clone(),)).await;
                 match res {
                     Ok((success, msg)) => {
-                        if success {
+                        if cli.json {
+                            println!(
+                                "{}",
+                                serde_json::json!({
+                                    "success": success,
+                                    "mode": target_mode,
+                                    "message": msg
+                                })
+                            );
+                        } else if success {
                             println!("{}", msg);
                         } else {
                             eprintln!("{}", msg);
+                        }
+                        if !success {
                             std::process::exit(1);
                         }
                     }
-                    Err(e) => eprintln!("Failed to set ANC mode: {}", e),
+                    Err(e) => {
+                        eprintln!("Failed to set ANC mode: {}", e);
+                        std::process::exit(1);
+                    }
                 }
                 return Ok(());
             }
             eprintln!("Resonate daemon is not running.");
+            std::process::exit(1);
         }
 
         Commands::ConvAware { action } => {
@@ -761,25 +874,8 @@ WantedBy=default.target
                                     if enabled { "Enabled" } else { "Disabled" }
                                 );
 
-                                let in_ear =
-                                    val.get("inEar").and_then(|v| v.as_bool()).unwrap_or(false);
-                                println!(
-                                    "Currently Worn: {}",
-                                    if in_ear { "Yes" } else { "No" }
-                                );
-
-                                if let Some(sens) =
-                                    val.get("wearSensitivity").and_then(|v| v.as_i64())
-                                {
-                                    let sens_str = match sens {
-                                        0 => "Low",
-                                        1 => "Normal / Medium",
-                                        2 => "High",
-                                        _ => "Unknown",
-                                    };
-                                    println!("Sensitivity:    {}", sens_str);
-                                }
-
+                                let vendor =
+                                    val.get("vendor").and_then(|v| v.as_str()).unwrap_or("");
                                 let primary = val
                                     .get("inEarPrimary")
                                     .and_then(|v| v.as_str())
@@ -788,6 +884,31 @@ WantedBy=default.target
                                     .get("inEarSecondary")
                                     .and_then(|v| v.as_str())
                                     .unwrap_or("");
+
+                                if vendor != "Bowers & Wilkins"
+                                    || !primary.is_empty()
+                                    || !secondary.is_empty()
+                                {
+                                    let in_ear = val
+                                        .get("inEar")
+                                        .and_then(|v| v.as_bool())
+                                        .unwrap_or(false);
+                                    println!(
+                                        "Currently Worn: {}",
+                                        if in_ear { "Yes" } else { "No" }
+                                    );
+                                }
+
+                                if let Some(sens) =
+                                    val.get("wearSensitivity").and_then(|v| v.as_i64())
+                                {
+                                    let sens_str = resonate::protocols::bw::format_bw_wear_sensitivity(
+                                        sens as i32,
+                                    )
+                                    .unwrap_or("Unknown");
+                                    println!("Sensitivity:    {}", sens_str);
+                                }
+
                                 if !primary.is_empty() || !secondary.is_empty() {
                                     println!("Left Earbud:    {}", primary);
                                     println!("Right Earbud:   {}", secondary);
@@ -805,6 +926,7 @@ WantedBy=default.target
                 return Ok(());
             }
             eprintln!("Resonate daemon is not running.");
+            std::process::exit(1);
         }
 
         Commands::AutoPause { action } => {
@@ -955,24 +1077,62 @@ WantedBy=default.target
                 .await
             {
                 if args.is_empty() {
-                    let res: Result<String, _> = proxy.get_property("EqualizerPreset").await;
-                    match res {
-                        Ok(current) if !current.is_empty() => {
-                            println!("Current equalizer: {}", current)
+                    if cli.json {
+                        match proxy.call::<_, _, String>("GetStatus", &()).await {
+                            Ok(status) => {
+                                let val: serde_json::Value =
+                                    serde_json::from_str(&status).unwrap_or_default();
+                                println!(
+                                    "{}",
+                                    serde_json::json!({
+                                        "equalizerPreset": val["equalizerPreset"],
+                                        "bwEqMode": val["bwEqMode"],
+                                        "bwBass": val["bwBass"],
+                                        "bwTreble": val["bwTreble"],
+                                        "bwEqBands": val["bwEqBands"]
+                                    })
+                                );
+                            }
+                            Err(e) => {
+                                eprintln!("Equalizer query failed: {}", e);
+                                std::process::exit(1);
+                            }
                         }
-                        _ => println!("Equalizer: default / flat"),
+                    } else {
+                        let res: Result<String, _> = proxy.get_property("EqualizerPreset").await;
+                        match res {
+                            Ok(current) if !current.is_empty() => {
+                                println!("Current equalizer: {}", current)
+                            }
+                            _ => println!("Equalizer: default / flat"),
+                        }
                     }
                     return Ok(());
                 }
                 let arg_str = args.join(" ");
                 let res: Result<(bool, String), _> = proxy.call("SetEqualizer", &(arg_str,)).await;
                 match res {
-                    Ok((_, msg)) => println!("{}", msg),
-                    Err(e) => eprintln!("Equalizer call failed: {}", e),
+                    Ok((ok, msg)) => {
+                        if cli.json {
+                            println!("{}", serde_json::json!({ "success": ok, "message": msg }));
+                        } else if ok {
+                            println!("{}", msg);
+                        } else {
+                            eprintln!("{}", msg);
+                        }
+                        if !ok {
+                            std::process::exit(1);
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("Equalizer call failed: {}", e);
+                        std::process::exit(1);
+                    }
                 }
                 return Ok(());
             }
             eprintln!("Resonate daemon is not running.");
+            std::process::exit(1);
         }
 
         Commands::Standby { val } => {
@@ -985,16 +1145,63 @@ WantedBy=default.target
                 )
                 .await
             {
-                let target = val.unwrap_or_else(|| "15".to_string());
-                let res: Result<bool, _> = proxy.call("SetStandby", &(target.clone(),)).await;
-                if let Ok(true) = res {
-                    println!("Auto-standby set to: {} minutes", target);
-                } else {
-                    eprintln!("Failed to set standby timer.");
+                match val {
+                    None => match proxy.get_property::<i32>("StandbyMinutes").await {
+                        Ok(mins) => {
+                            if cli.json {
+                                println!("{}", serde_json::json!({ "standbyMinutes": mins }));
+                            } else if mins <= 0 {
+                                println!("Auto-standby: Never (disabled)");
+                            } else {
+                                println!("Auto-standby: {} minutes", mins);
+                            }
+                        }
+                        Err(e) => {
+                            eprintln!("Failed to query standby timer: {}", e);
+                            std::process::exit(1);
+                        }
+                    },
+                    Some(target) => {
+                        let res: Result<bool, _> = proxy.call("SetStandby", &(target.clone(),)).await;
+                        match res {
+                            Ok(true) => {
+                                let confirmed = proxy
+                                    .get_property::<i32>("StandbyMinutes")
+                                    .await
+                                    .ok();
+                                if cli.json {
+                                    println!(
+                                        "{}",
+                                        serde_json::json!({
+                                            "success": true,
+                                            "standbyMinutes": confirmed
+                                        })
+                                    );
+                                } else if let Some(mins) = confirmed {
+                                    if mins <= 0 {
+                                        println!("Auto-standby set to: Never (disabled)");
+                                    } else {
+                                        println!("Auto-standby set to: {} minutes", mins);
+                                    }
+                                } else {
+                                    println!("Auto-standby updated ({})", target);
+                                }
+                            }
+                            Ok(false) => {
+                                eprintln!("Failed to set standby timer.");
+                                std::process::exit(1);
+                            }
+                            Err(e) => {
+                                eprintln!("Standby D-Bus call failed: {}", e);
+                                std::process::exit(1);
+                            }
+                        }
+                    }
                 }
                 return Ok(());
             }
             eprintln!("Resonate daemon is not running.");
+            std::process::exit(1);
         }
 
         Commands::Button { action } => {
@@ -1007,19 +1214,151 @@ WantedBy=default.target
                 )
                 .await
             {
-                let act = action.unwrap_or_else(|| "anc".to_string());
-                let res: Result<(bool, String), _> = proxy.call("SetActionButton", &(act,)).await;
-                match res {
-                    Ok((_, msg)) => println!("{}", msg),
-                    Err(e) => eprintln!("Action button call failed: {}", e),
+                match action {
+                    None => match proxy.get_property::<String>("ActionButton").await {
+                        Ok(btn) => {
+                            if cli.json {
+                                println!("{}", serde_json::json!({ "actionButton": btn }));
+                            } else {
+                                println!("Action button: {}", btn);
+                            }
+                        }
+                        Err(e) => {
+                            eprintln!("Failed to query action button: {}", e);
+                            std::process::exit(1);
+                        }
+                    },
+                    Some(act) => {
+                        let res: Result<(bool, String), _> =
+                            proxy.call("SetActionButton", &(act,)).await;
+                        match res {
+                            Ok((ok, msg)) => {
+                                if cli.json {
+                                    println!(
+                                        "{}",
+                                        serde_json::json!({ "success": ok, "message": msg })
+                                    );
+                                } else if ok {
+                                    println!("{}", msg);
+                                } else {
+                                    eprintln!("{}", msg);
+                                }
+                                if !ok {
+                                    std::process::exit(1);
+                                }
+                            }
+                            Err(e) => {
+                                eprintln!("Action button call failed: {}", e);
+                                std::process::exit(1);
+                            }
+                        }
+                    }
                 }
                 return Ok(());
             }
             eprintln!("Resonate daemon is not running.");
+            std::process::exit(1);
+        }
+
+        Commands::Rename { name } => {
+            let conn = match zbus::Connection::session().await {
+                Ok(c) => c,
+                Err(e) => {
+                    eprintln!("Failed to connect to D-Bus session: {}", e);
+                    std::process::exit(1);
+                }
+            };
+            let proxy = match zbus::Proxy::new(
+                &conn,
+                "org.headbridge",
+                "/org/headbridge",
+                "org.headbridge.Manager",
+            )
+            .await
+            {
+                Ok(p) => p,
+                Err(e) => {
+                    eprintln!("Resonate daemon is not running: {}", e);
+                    std::process::exit(1);
+                }
+            };
+
+            if name.is_empty() {
+                match proxy.call::<_, _, String>("GetStatus", &()).await {
+                    Ok(status_json) => {
+                        let val: serde_json::Value =
+                            serde_json::from_str(&status_json).unwrap_or_default();
+                        let connected = val["connected"].as_bool().unwrap_or(false);
+                        let dev_name = val["deviceName"].as_str().unwrap_or("");
+                        if cli.json {
+                            println!(
+                                "{}",
+                                serde_json::json!({
+                                    "connected": connected,
+                                    "deviceName": dev_name
+                                })
+                            );
+                        } else if connected {
+                            println!("Device name: {}", dev_name);
+                        } else {
+                            println!("No supported headphones currently connected.");
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("Failed to query status: {}", e);
+                        std::process::exit(1);
+                    }
+                }
+            } else {
+                let new_name = name.join(" ");
+                match proxy
+                    .call::<_, _, (bool, String)>("Rename", &(new_name.clone(),))
+                    .await
+                {
+                    Ok((ok, msg)) => {
+                        if cli.json {
+                            println!(
+                                "{}",
+                                serde_json::json!({
+                                    "success": ok,
+                                    "name": new_name,
+                                    "message": msg
+                                })
+                            );
+                            if !ok {
+                                std::process::exit(1);
+                            }
+                        } else if ok {
+                            println!("{}", msg);
+                        } else {
+                            eprintln!("{}", msg);
+                            std::process::exit(1);
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("Rename D-Bus call failed: {}", e);
+                        std::process::exit(1);
+                    }
+                }
+            }
         }
     }
 
     Ok(())
+}
+
+fn next_anc_toggle_mode(current: &str, vendor: &str) -> &'static str {
+    match current.trim().to_lowercase().as_str() {
+        "anc" | "noise_cancellation" | "noise_cancelling" => {
+            if vendor == "Bowers & Wilkins" {
+                "transparency"
+            } else {
+                "ambient"
+            }
+        }
+        "ambient" | "transparency" | "passthrough" | "pass-through" => "off",
+        _ => "anc",
+    }
 }
 
 fn format_waybar(status_json: &str) -> String {
@@ -1046,9 +1385,15 @@ fn format_waybar(status_json: &str) -> String {
     let is_charging = val["isCharging"].as_bool().unwrap_or(false);
     let sink = val["audioSink"].as_str().unwrap_or("");
 
-    let mode_tag = match noise_mode {
-        "anc" => "ANC",
-        "ambient" => "Ambient",
+    let mode_tag = match noise_mode.to_lowercase().as_str() {
+        "anc" | "noise_cancellation" | "noise_cancelling" => "ANC",
+        "ambient" | "transparency" | "passthrough" | "pass-through" => {
+            if vendor == "Bowers & Wilkins" {
+                "Pass-Through"
+            } else {
+                "Transparency"
+            }
+        }
         "adaptive" => "Adaptive",
         _ => "Off",
     };
@@ -1064,7 +1409,7 @@ fn format_waybar(status_json: &str) -> String {
         format!("🎧 ({})", mode_tag)
     };
 
-    let mut tooltip = format!("{}\nVendor: {}\nMode: {}", dev_name, vendor, noise_mode);
+    let mut tooltip = format!("{}\nVendor: {}\nMode: {}", dev_name, vendor, mode_tag);
     if let (Some(l), Some(r)) = (left, right) {
         tooltip.push_str(&format!("\nLeft: {}% | Right: {}%", l, r));
     }
@@ -1105,4 +1450,56 @@ fn print_formatted_status(status_json: &str, format: &str) {
         }
     }
     let _ = std::io::stdout().flush();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_next_anc_toggle_mode_for_apple_and_bw() {
+        assert_eq!(next_anc_toggle_mode("off", "Bowers & Wilkins"), "anc");
+        assert_eq!(
+            next_anc_toggle_mode("anc", "Bowers & Wilkins"),
+            "transparency"
+        );
+        assert_eq!(
+            next_anc_toggle_mode("transparency", "Bowers & Wilkins"),
+            "off"
+        );
+
+        assert_eq!(next_anc_toggle_mode("off", "Apple"), "anc");
+        assert_eq!(next_anc_toggle_mode("anc", "Apple"), "ambient");
+        assert_eq!(next_anc_toggle_mode("ambient", "Apple"), "off");
+        assert_eq!(next_anc_toggle_mode("adaptive", "Apple"), "anc");
+    }
+
+    #[test]
+    fn test_format_waybar_modes() {
+        let bw_json = serde_json::json!({
+            "connected": true,
+            "deviceName": "Px7 S2e",
+            "vendor": "Bowers & Wilkins",
+            "batteryPercent": 45,
+            "noiseMode": "transparency",
+            "isCharging": false,
+            "audioSink": "bluez_output.test"
+        })
+        .to_string();
+        let out_bw: serde_json::Value = serde_json::from_str(&format_waybar(&bw_json)).unwrap();
+        assert_eq!(out_bw["text"], "🎧 45% (Pass-Through)");
+
+        let apple_json = serde_json::json!({
+            "connected": true,
+            "deviceName": "AirPods Pro",
+            "vendor": "Apple",
+            "batteryPercent": 80,
+            "noiseMode": "ambient",
+            "isCharging": true
+        })
+        .to_string();
+        let out_apple: serde_json::Value =
+            serde_json::from_str(&format_waybar(&apple_json)).unwrap();
+        assert_eq!(out_apple["text"], "🎧 80% (Transparency) ⚡");
+    }
 }

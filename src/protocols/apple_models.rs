@@ -110,7 +110,7 @@ impl AppleModel {
             Self::BeatsSoloBuds
         } else if lower.contains("pro 2") || lower.contains("pro (2") || lower.contains("pro 2nd") {
             Self::Pro2
-        } else if lower.contains("pro 3") {
+        } else if lower.contains("pro 3") || lower.contains("pro (3") || lower.contains("pro 3rd") {
             Self::Pro3
         } else if lower.contains("max") {
             Self::Max
@@ -153,6 +153,14 @@ impl AppleModel {
             Self::BeatsSoloBuds => "Beats Solo Buds",
             Self::Unknown => "AirPods / Apple Accessory",
         }
+    }
+
+    /// Returns true for over-ear headphone form factors (AirPods Max, Beats Studio Pro, Beats Solo 4).
+    pub fn is_over_ear(&self) -> bool {
+        matches!(
+            self,
+            Self::Max | Self::MaxUsbC | Self::Max2 | Self::BeatsStudioPro | Self::BeatsSolo4
+        )
     }
 
     /// Returns the hardware capabilities and feature support flags for this model.
@@ -433,5 +441,23 @@ mod tests {
         assert!(caps.has_case_battery);
         assert!(caps.has_in_ear_detection);
         assert!(caps.has_spatial_audio);
+    }
+
+    #[test]
+    fn test_over_ear_and_pro3_name_roundtrip() {
+        assert!(AppleModel::Max.is_over_ear());
+        assert!(AppleModel::MaxUsbC.is_over_ear());
+        assert!(AppleModel::Max2.is_over_ear());
+        assert!(AppleModel::BeatsStudioPro.is_over_ear());
+        assert!(AppleModel::BeatsSolo4.is_over_ear());
+        assert!(!AppleModel::Pro.is_over_ear());
+        assert!(!AppleModel::Pro2UsbC.is_over_ear());
+        assert!(!AppleModel::Gen4Anc.is_over_ear());
+        assert!(!AppleModel::BeatsStudioBudsPlus.is_over_ear());
+
+        assert_eq!(
+            AppleModel::from_name(AppleModel::Pro3.display_name()),
+            AppleModel::Pro3
+        );
     }
 }

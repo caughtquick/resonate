@@ -95,9 +95,10 @@ impl BluetoothInventory {
                     None => continue,
                 };
 
-                let name = get_string_prop(dev_props, "Name")
-                    .or_else(|| get_string_prop(dev_props, "Alias"))
-                    .unwrap_or_else(|| address.clone());
+                let hw_name = get_string_prop(dev_props, "Name");
+                let alias = get_string_prop(dev_props, "Alias");
+                let (name, probe_name) =
+                    resolve_device_names(hw_name.as_deref(), alias.as_deref(), &address);
 
                 let connected = get_bool_prop(dev_props, "Connected").unwrap_or(false);
                 let modalias = get_string_prop(dev_props, "Modalias");
@@ -110,7 +111,10 @@ impl BluetoothInventory {
                     battery_percent = Some(p);
                 }
 
-                let vendor = identify_vendor(&name, modalias.as_deref(), &uuids);
+                let mut vendor = identify_vendor(&probe_name, modalias.as_deref(), &uuids);
+                if vendor == DeviceVendor::Unknown && probe_name != name {
+                    vendor = identify_vendor(&name, modalias.as_deref(), &uuids);
+                }
                 let mut model_name = None;
 
                 if vendor == DeviceVendor::Apple {
@@ -119,14 +123,24 @@ impl BluetoothInventory {
                         if model != AppleModel::Unknown {
                             model
                         } else {
-                            AppleModel::from_name(&name)
+                            let from_probe = AppleModel::from_name(&probe_name);
+                            if from_probe != AppleModel::Unknown {
+                                from_probe
+                            } else {
+                                AppleModel::from_name(&name)
+                            }
                         }
                     } else {
-                        AppleModel::from_name(&name)
+                        let from_probe = AppleModel::from_name(&probe_name);
+                        if from_probe != AppleModel::Unknown {
+                            from_probe
+                        } else {
+                            AppleModel::from_name(&name)
+                        }
                     };
                     model_name = Some(apple_model.display_name().to_string());
                 } else if vendor == DeviceVendor::BowersWilkins {
-                    model_name = Some(name.clone());
+                    model_name = Some(probe_name);
                 }
 
                 devices.push(PairedDevice {
@@ -202,6 +216,23 @@ pub fn identify_vendor(name: &str, modalias: Option<&str>, uuids: &[String]) -> 
     }
 
     DeviceVendor::Unknown
+}
+
+fn resolve_device_names(
+    hw_name: Option<&str>,
+    alias: Option<&str>,
+    address: &str,
+) -> (String, String) {
+    let hw_clean = hw_name.filter(|s| !s.trim().is_empty());
+    let alias_clean = alias.filter(|s| !s.trim().is_empty());
+    let display_name = alias_clean
+        .or(hw_clean)
+        .unwrap_or(address)
+        .to_string();
+    let probe_name = hw_clean
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| display_name.clone());
+    (display_name, probe_name)
 }
 
 fn get_string_prop(props: &HashMap<String, OwnedValue>, key: &str) -> Option<String> {
@@ -337,5 +368,27 @@ mod tests {
 
         // 4. Zebra Headphone is last among supported even though connected
         assert_eq!(devices[3].name, "Zebra Headphone");
+    }
+
+    #[test]
+    fn test_resolve_device_names_prefers_alias_and_preserves_hardware_probe() {
+        let (display, probe) =
+            resolve_device_names(Some("Px7 S2e"), Some("Work Headphones"), "AA:BB:CC:DD:EE:FF");
+        assert_eq!(display, "Work Headphones");
+        assert_eq!(probe, "Px7 S2e");
+
+        let (display2, probe2) =
+            resolve_device_names(Some("AirPods Pro"), Some("   "), "AA:BB:CC:DD:EE:FF");
+        assert_eq!(display2, "AirPods Pro");
+        assert_eq!(probe2, "AirPods Pro");
+
+        let (display3, probe3) =
+            resolve_device_names(None, Some("Custom Alias"), "AA:BB:CC:DD:EE:FF");
+        assert_eq!(display3, "Custom Alias");
+        assert_eq!(probe3, "Custom Alias");
+
+        let (display4, probe4) = resolve_device_names(None, None, "AA:BB:CC:DD:EE:FF");
+        assert_eq!(display4, "AA:BB:CC:DD:EE:FF");
+        assert_eq!(probe4, "AA:BB:CC:DD:EE:FF");
     }
 }

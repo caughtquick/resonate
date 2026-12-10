@@ -435,6 +435,40 @@ pub fn set_mic_mode(mic: MicSelection) -> Frame {
     write_setting(SettingId::MicMode as u8, mic as u8)
 }
 
+/// Maximum allowed UTF-8 byte length for AAP device rename payloads.
+pub const MAX_RENAME_BYTES: usize = 128;
+
+/// Validates and trims a proposed headphone display name.
+pub fn validate_device_name(name: &str) -> Result<&str, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err("Device name cannot be empty.".to_string());
+    }
+    if trimmed.chars().any(|c| c.is_control()) {
+        return Err("Device name cannot contain control characters.".to_string());
+    }
+    if trimmed.len() > MAX_RENAME_BYTES {
+        return Err(format!(
+            "Device name exceeds maximum length of {} bytes (got {} bytes).",
+            MAX_RENAME_BYTES,
+            trimmed.len()
+        ));
+    }
+    Ok(trimmed)
+}
+
+/// Builds an AAP rename frame (`Opcode::Rename` / `0x1A`) with UTF-8 length-prefixed payload.
+pub fn rename_device(name: &str) -> Result<Frame, String> {
+    let trimmed = validate_device_name(name)?;
+    let bytes = trimmed.as_bytes();
+    let len_le = (bytes.len() as u16).to_le_bytes();
+    let mut payload = Vec::with_capacity(3 + bytes.len());
+    payload.push(0x01);
+    payload.extend_from_slice(&len_le);
+    payload.extend_from_slice(bytes);
+    Ok(Frame::with_opcode(Opcode::Rename, 0x00, payload))
+}
+
 /// Builds a frame to request proximity pairing keys from the accessory.
 pub fn request_keys() -> Frame {
     Frame::with_opcode(Opcode::RequestInfo, 0x00, vec![0x05, 0x00])
@@ -722,5 +756,49 @@ mod tests {
         assert_eq!(SET_FEATURES_PRO2_BYTES.len(), 14);
         assert_eq!(SET_FEATURES_PRO2_BYTES[4], Opcode::FeatureFlags as u8);
         assert_eq!(SET_FEATURES_PRO2_BYTES[6], 0xD7);
+    }
+
+    #[test]
+    fn test_rename_device_frame_encoding() {
+        let frame = rename_device("AirPods").expect("valid ASCII rename");
+        assert_eq!(frame.opcode, Opcode::Rename as u8);
+        assert_eq!(frame.subop, 0x00);
+        assert_eq!(
+            frame.encode(),
+            vec![
+                0x04, 0x00, 0x04, 0x00, 0x1A, 0x00, 0x01, 0x07, 0x00, b'A', b'i', b'r', b'P',
+                b'o', b'd', b's',
+            ]
+        );
+
+        let trimmed_frame = rename_device("  Studio Pods  ").expect("trimmed ASCII rename");
+        let mut expected_trimmed = vec![0x04, 0x00, 0x04, 0x00, 0x1A, 0x00, 0x01, 11, 0x00];
+        expected_trimmed.extend_from_slice(b"Studio Pods");
+        assert_eq!(trimmed_frame.encode(), expected_trimmed);
+
+        let utf8_name = "Abhijit’s AirPods Pro";
+        assert_eq!(utf8_name.len(), 23);
+        let utf8_frame = rename_device(utf8_name).expect("valid UTF-8 rename");
+        let mut expected_utf8 = vec![0x04, 0x00, 0x04, 0x00, 0x1A, 0x00, 0x01, 23, 0];
+        expected_utf8.extend_from_slice(utf8_name.as_bytes());
+        assert_eq!(utf8_frame.encode(), expected_utf8);
+    }
+
+    #[test]
+    fn test_rename_device_validation() {
+        assert!(rename_device("").is_err());
+        assert!(rename_device("   \t ").is_err());
+        assert!(rename_device("Bad\0Name").is_err());
+        assert!(rename_device("Bad\nName").is_err());
+
+        let max_valid = "a".repeat(MAX_RENAME_BYTES);
+        let ok_frame = rename_device(&max_valid).expect("max length should succeed");
+        assert_eq!(ok_frame.payload[0], 0x01);
+        assert_eq!(ok_frame.payload[1], MAX_RENAME_BYTES as u8);
+        assert_eq!(ok_frame.payload[2], 0x00);
+        assert_eq!(ok_frame.payload.len(), 3 + MAX_RENAME_BYTES);
+
+        let too_long = "a".repeat(MAX_RENAME_BYTES + 1);
+        assert!(rename_device(&too_long).is_err());
     }
 }

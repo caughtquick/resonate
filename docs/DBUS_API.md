@@ -28,7 +28,7 @@ Resonate exposes its primary IPC control boundary over the session D-Bus. This a
 | `DisconnectMultipoint` | `(s target)` | `(b, s)` | Disconnects paired multipoint device by slot index, MAC, or name |
 | `Connect` | `(s target)` | `(b, s)` | Connects to a device by MAC address or name substring |
 | `Disconnect` | *None* | `(b)` | Disconnects the active vendor session |
-| `SetAnc` | `(s mode)` | `(b, s)` | Sets active noise control (`"off"`, `"anc"`, `"ambient"`, `"adaptive"`) |
+| `SetAnc` | `(s mode)` | `(b, s)` | Sets active noise control (Apple: `"off"`, `"anc"`, `"ambient"`, `"adaptive"`; B&W: `"off"`, `"anc"`, `"transparency"` / `"ambient"` / `"passthrough"`) |
 | `SetEqualizer` | `(s args)` | `(b, s)` | Configures EQ preset or tone controls string |
 | `SetWearSensor` | `(b enable)` | `(b)` | Enables or disables hardware in-ear wear sensors |
 | `SetWearSensorString` | `(s action)` | `(b, s)` | Sets wear sensor toggle or sensitivity (`"on"`, `"off"`, `"low"`, `"medium"`, `"high"`) |
@@ -40,6 +40,7 @@ Resonate exposes its primary IPC control boundary over the session D-Bus. This a
 | `SetChimeVolume` | `(y vol)` | `(b)` | Sets case/bud alert chime volume (`0..=100`) |
 | `SetStandby` | `(s val)` | `(b)` | Configures auto-power off / sleep timer in minutes |
 | `SetActionButton` | `(s action)` | `(b, s)` | Remaps physical action button (`"anc"`, `"voice"`) |
+| `Rename` | `(s name)` | `(b, s)` | Renames connected headphone (Apple AAP flash + BlueZ Alias, or BlueZ Alias on B&W) |
 
 ---
 
@@ -81,10 +82,12 @@ Target can be an exact Bluetooth address (`"6C:12:70:3F:8E:AE"`) or a case-insen
 
 #### `SetAnc(s mode) -> (b success, s message)`
 Accepted modes:
-- `"off"`: Ambient transparency and ANC disabled.
-- `"anc"`, `"nc"`, `"on"`: Active noise cancellation enabled.
-- `"ambient"`, `"transparency"`, `"passthrough"`: Transparency / ambient sound enabled.
-- `"adaptive"`: Dynamic noise reduction adapting to ambient acoustics (AirPods Pro 2).
+- `"off"`: Ambient transparency and ANC disabled (Apple & Bowers & Wilkins).
+- `"anc"`, `"nc"`, `"on"`, `"noise_cancellation"`: Active noise cancellation enabled (Apple & Bowers & Wilkins).
+- `"ambient"`, `"transparency"`, `"passthrough"` (plus `"pass-through"` / `"pass_through"` on B&W): Transparency / pass-through ambient sound enabled (Apple & Bowers & Wilkins).
+- `"adaptive"`: Dynamic noise reduction adapting to ambient acoustics (Apple AirPods Pro 2 only; rejected on Bowers & Wilkins).
+
+Note: Bowers & Wilkins supports only `"off"`, `"anc"`, and `"transparency"` (`"wind"` and `"adaptive"` are rejected).
 
 #### `SetWearSensorString(s action) -> (b success, s message)`
 Configures wear detection toggle or sensitivity level (`"on"`, `"off"`, `"low"`, `"medium"`, `"high"`).
@@ -93,6 +96,11 @@ Configures wear detection toggle or sensitivity level (`"on"`, `"off"`, `"low"`,
 - If `args` is empty: Returns the active equalizer preset or tone controls string.
 - If `args` contains tone controls: e.g. `"bass 2 treble -1"`, `"3 -1"`, or `"flat"`.
 - If `args` contains 5 gain numbers: e.g. `"0 1 2 1 0"` (Px7 S3 5-band EQ).
+
+#### `Rename(s name) -> (b success, s message)`
+Validates `name` (non-empty after trimming, no control characters, at most 128 UTF-8 bytes) and renames the active headphone:
+- On Apple AirPods / Beats: writes hardware rename packet via AAP (`0x1A`), best-effort updates BlueZ `org.bluez.Device1.Alias`, updates `DeviceName`, and emits `StateChanged`.
+- On Bowers & Wilkins: updates local BlueZ `org.bluez.Device1.Alias`, updates `DeviceName`, and emits `StateChanged`.
 
 ---
 
@@ -105,13 +113,14 @@ All properties are read-only and emit change notifications when updated.
 | `Connected` | `b` (bool) | True if a supported headphone session is active |
 | `ConnectionState` | `s` (string) | Connection lifecycle state (`"connected"`, `"connecting"`, `"idle"`) |
 | `DeviceName` | `s` (string) | Human-readable product or alias name |
+| `ModelName` | `s` (string) | Resolved hardware model name (e.g. `"AirPods Pro (2nd gen, USB-C)"` or `"Px7 S2e"`) |
 | `Vendor` | `s` (string) | Manufacturer name (`"Apple"`, `"Bowers & Wilkins"`, or `"Unknown"`) |
 | `BatteryPercent` | `i` (int32) | Primary or overall battery percentage (-1 if unknown) |
 | `BatteryLeft` | `i` (int32) | Left earbud battery percentage (-1 if unknown) |
 | `BatteryRight` | `i` (int32) | Right earbud battery percentage (-1 if unknown) |
 | `BatteryCase` | `i` (int32) | Charging case battery percentage (-1 if unknown) |
 | `IsCharging` | `b` (bool) | True if any component is actively drawing charging current |
-| `NoiseMode` | `s` (string) | Current ANC mode (`"off"`, `"noise_cancellation"`, `"transparency"`, `"adaptive"`) |
+| `NoiseMode` | `s` (string) | Current ANC mode (Apple: `"off"`, `"anc"`, `"ambient"`, `"adaptive"`; B&W: `"off"`, `"anc"`, `"transparency"`) |
 | `EarDetection` | `b` (bool) | Hardware wear detection enabled state |
 | `AutoPause` | `b` (bool) | MPRIS smart auto-pause enabled state |
 | `InEar` | `b` (bool) | True if earbuds are inserted in ears |
@@ -124,7 +133,7 @@ All properties are read-only and emit change notifications when updated.
 | `StandbyMinutes` | `i` (int32) | Sleep timeout in minutes (`0` = disabled) |
 | `EqualizerPreset` | `s` (string) | Current EQ preset or tone controls string |
 | `AudioSink` | `s` (string) | Current default PipeWire / PulseAudio sink name |
-| `WearSensitivity` | `i` (int32) | B&W wear sensor sensitivity (0 = Low, 1 = Normal/Medium, 2 = High, -1 if unavailable) |
+| `WearSensitivity` | `i` (int32) | B&W wear sensor sensitivity (1 = Low, 2 = Normal, 3 = High, -1 if unavailable) |
 
 ---
 
@@ -139,6 +148,7 @@ Broadcast whenever telemetry, connection state, battery percentages, or settings
   "connected": true,
   "connectionState": "connected",
   "deviceName": "AirPods Pro (2nd gen, USB-C)",
+  "modelName": "AirPods Pro (2nd gen, USB-C)",
   "vendor": "Apple",
   "batteryPercent": 85,
   "batteryLeft": 82,
@@ -152,12 +162,18 @@ Broadcast whenever telemetry, connection state, battery percentages, or settings
   "inEar": true,
   "inEarPrimary": "in_ear",
   "inEarSecondary": "in_ear",
+  "wearSensitivity": 2,
   "conversationAwareness": false,
   "micMode": "auto",
   "oneBudAnc": true,
   "chimeVolume": 80,
   "standbyMinutes": 0,
-  "equalizerPreset": ""
+  "actionButton": "anc",
+  "equalizerPreset": "",
+  "bwEqMode": "",
+  "bwBass": null,
+  "bwTreble": null,
+  "bwEqBands": null
 }
 ```
 

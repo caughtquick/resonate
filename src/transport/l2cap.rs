@@ -6,6 +6,7 @@
 //! frame dispatch, and device setting controls.
 
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::unix::AsyncFd;
@@ -210,11 +211,13 @@ impl L2capSocket {
                 }
                 return Err(L2capError::Io(err));
             }
-            guard.clear_ready();
+            guard.retain_ready();
             return Ok(res as usize);
         }
     }
 }
+
+static NEXT_APPLE_SESSION_ID: AtomicU64 = AtomicU64::new(1);
 
 /// RAII wrapper that aborts a spawned Tokio background task when dropped.
 #[derive(Debug)]
@@ -233,11 +236,17 @@ impl Drop for AbortOnDrop {
 /// and provides high-level commands for changing noise modes and device settings.
 #[derive(Clone)]
 pub struct AppleL2capSession {
+    id: u64,
     socket: Arc<L2capSocket>,
     _reader_task: Arc<AbortOnDrop>,
 }
 
 impl AppleL2capSession {
+    /// Returns the unique monotonic session identifier for this connection.
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
     /// Initiates an L2CAP session with an Apple device at the specified MAC address.
     ///
     /// Performs protocol handshake, enables Pro 2 feature flags, subscribes to notifications,
@@ -295,6 +304,7 @@ impl AppleL2capSession {
             .await;
 
         Ok(Self {
+            id: NEXT_APPLE_SESSION_ID.fetch_add(1, Ordering::Relaxed),
             socket,
             _reader_task: Arc::new(AbortOnDrop(reader_task)),
         })
@@ -310,6 +320,7 @@ impl AppleL2capSession {
         if mode == ListeningMode::NoiseCancellation {
             // Ensure OneBudAnc is enabled so hardware will not reject ANC if single bud is worn
             let _ = self.set_one_bud_anc(true).await;
+            tokio::time::sleep(Duration::from_millis(25)).await;
         }
         self.send_frame(&aap::set_noise_control(mode)).await
     }
@@ -347,6 +358,14 @@ impl AppleL2capSession {
         ))
         .await
     }
+
+    /// Renames the Apple accessory in its onboard Bluetooth flash memory via AAP opcode `0x1A`.
+    pub async fn rename(&self, name: &str) -> Result<(), L2capError> {
+        let frame = aap::rename_device(name).map_err(|msg| {
+            L2capError::Io(std::io::Error::new(std::io::ErrorKind::InvalidInput, msg))
+        })?;
+        self.send_frame(&frame).await
+    }
 }
 
 #[cfg(test)]
@@ -354,6 +373,7 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    #[ignore = "live hardware test: opens L2CAP PSM 0x1001 to hardcoded AirPods MAC and disrupts active daemon session"]
     async fn test_live_airpods_connection() {
         let (tx, mut rx) = mpsc::channel(32);
         let mac = "6C:12:70:3F:8E:AE";

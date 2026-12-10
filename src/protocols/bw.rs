@@ -116,34 +116,61 @@ impl BWRPCatalog {
     /// Remove / unpair a device at index.
     pub const PAIRED_DEVICE_REMOVE: BWRPCCommand =
         BWRPCCommand::new(0x05, 0x07, "Remove paired device");
+    /// Query software version.
+    pub const SOFTWARE_VERSION_GET: BWRPCCommand =
+        BWRPCCommand::new(0x02, 0x01, "Software version");
+    /// Query Bluetooth MAC address.
+    pub const MAC_ADDRESS_GET: BWRPCCommand = BWRPCCommand::new(0x08, 0x02, "MAC address");
 
     /// Resolves a namespace and command ID to its human-readable title.
     pub fn name(namespace: u8, id: u8) -> &'static str {
         match (namespace, id) {
+            (0x02, 0x01) => "Software version",
+            (0x02, 0x05) => "Set sleep timer",
+            (0x02, 0x06) => "Sleep timer",
             (0x03, 0x01) => "ANC mode",
             (0x03, 0x02) => "Set ANC mode",
-            (0x04, 0x29) => "Set 5-band EQ",
-            (0x04, 0x2A) => "5-band EQ",
+            (0x04, 0x08) => "Set voice prompts",
+            (0x04, 0x09) => "Voice prompts",
             (0x04, 0x17) => "Set bass",
             (0x04, 0x18) => "Bass",
             (0x04, 0x19) => "Set treble",
             (0x04, 0x1A) => "Treble",
-            (0x05, 0x0B) => "Paired device count",
+            (0x04, 0x29) => "Set 5-band EQ",
+            (0x04, 0x2A) => "5-band EQ",
+            (0x04, 0x2B) => "Set EQ bypass",
+            (0x04, 0x2C) => "EQ bypass",
             (0x05, 0x04) => "Paired device",
             (0x05, 0x05) => "Connect paired device",
             (0x05, 0x06) => "Disconnect paired device",
             (0x05, 0x07) => "Remove paired device",
+            (0x05, 0x0B) => "Paired device count",
+            (0x08, 0x02) => "MAC address",
+            (0x08, 0x0B) => "Charging status",
+            (0x08, 0x0C) => "Battery percentage",
+            (0x08, 0x2A) => "Set custom button",
+            (0x08, 0x2B) => "Custom button",
             (0x0A, 0x01) => "Wear sensor",
             (0x0A, 0x02) => "Set wear sensor",
             (0x0A, 0x03) => "Wear sensitivity",
             (0x0A, 0x04) => "Set wear sensitivity",
-            (0x02, 0x06) => "Sleep timer",
-            (0x02, 0x05) => "Set sleep timer",
-            (0x08, 0x2B) => "Custom button",
-            (0x08, 0x2A) => "Set custom button",
-            (0x08, 0x0C) => "Battery percentage",
-            (0x08, 0x0B) => "Charging status",
             _ => "Unknown BWRPC command",
+        }
+    }
+
+    /// Returns the `GET` command that confirms a given `SET` command after its reply arrives.
+    pub fn read_back_for_set(namespace: u8, id: u8) -> Option<BWRPCCommand> {
+        match (namespace, id) {
+            (0x03, 0x02) => Some(Self::ANC_GET),
+            (0x04, 0x29) => Some(Self::EQ_GET),
+            (0x04, 0x2B) => Some(Self::EQ_BYPASS_GET),
+            (0x04, 0x17) => Some(Self::BASS_GET),
+            (0x04, 0x19) => Some(Self::TREBLE_GET),
+            (0x0A, 0x02) => Some(Self::WEAR_GET),
+            (0x0A, 0x04) => Some(Self::WEAR_SENSITIVITY_GET),
+            (0x02, 0x05) => Some(Self::SLEEP_GET),
+            (0x08, 0x2A) => Some(Self::BUTTON_GET),
+            _ => None,
         }
     }
 }
@@ -186,6 +213,54 @@ impl BWRPCMessage {
             let mut de = Deserializer::new(bytes);
             Deserialize::deserialize(&mut de)
         })
+    }
+
+    /// Decodes an integer payload as `u8` (supporting `u8`, `i32` in `0..=255`, or `i64` in `0..=255`).
+    pub fn decode_u8(&self) -> Option<u8> {
+        self.deserialize_payload::<u8>()
+            .and_then(|r| r.ok())
+            .or_else(|| {
+                self.deserialize_payload::<i32>()
+                    .and_then(|r| r.ok())
+                    .and_then(|v| u8::try_from(v).ok())
+            })
+            .or_else(|| {
+                self.deserialize_payload::<i64>()
+                    .and_then(|r| r.ok())
+                    .and_then(|v| u8::try_from(v).ok())
+            })
+    }
+
+    /// Decodes an integer payload as `i32` (supporting `i32`, `i8`, or `i64`).
+    pub fn decode_i32(&self) -> Option<i32> {
+        self.deserialize_payload::<i32>()
+            .and_then(|r| r.ok())
+            .or_else(|| {
+                self.deserialize_payload::<i8>()
+                    .and_then(|r| r.ok())
+                    .map(|v| v as i32)
+            })
+            .or_else(|| {
+                self.deserialize_payload::<i64>()
+                    .and_then(|r| r.ok())
+                    .and_then(|v| i32::try_from(v).ok())
+            })
+    }
+
+    /// Decodes a boolean payload (supporting MessagePack `bool` or non-zero `u8`/`i32`).
+    pub fn decode_bool(&self) -> Option<bool> {
+        self.deserialize_payload::<bool>()
+            .and_then(|r| r.ok())
+            .or_else(|| self.decode_u8().map(|v| v != 0))
+    }
+
+    /// Decodes a custom action button mode (`0 = ANC`, `1 = Voice Assistant`).
+    ///
+    /// Handles both integer (`u8`/`i32`) and boolean payloads (Original Px8 / Px7 S2e
+    /// return a MessagePack boolean on `BUTTON_GET` `08:2B`).
+    pub fn decode_button_mode(&self) -> Option<u8> {
+        self.decode_u8()
+            .or_else(|| self.decode_bool().map(|b| if b { 1 } else { 0 }))
     }
 }
 
@@ -302,6 +377,44 @@ impl BWRPC {
     }
 }
 
+/// Normalized Active Noise Control modes supported by Bowers & Wilkins hardware.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BwAncMode {
+    /// Active noise control and pass-through both disabled.
+    Off,
+    /// Active noise cancellation enabled.
+    NoiseCancellation,
+    /// Pass-Through / transparency ambient sound mode enabled.
+    PassThrough,
+}
+
+impl BwAncMode {
+    /// Parses a user/CLI/D-Bus mode string into a [`BwAncMode`].
+    ///
+    /// Rejects unsupported modes such as `"wind"` or `"adaptive"`.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_lowercase().as_str() {
+            "off" => Some(Self::Off),
+            "anc" | "nc" | "on" | "noise_cancellation" | "noise_cancelling" => {
+                Some(Self::NoiseCancellation)
+            }
+            "transparency" | "ambient" | "passthrough" | "pass-through" | "pass_through" => {
+                Some(Self::PassThrough)
+            }
+            _ => None,
+        }
+    }
+
+    /// Returns the canonical status string (`"off"`, `"anc"`, `"transparency"`).
+    pub fn as_canonical_str(&self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::NoiseCancellation => "anc",
+            Self::PassThrough => "transparency",
+        }
+    }
+}
+
 /// Wire values of the ANC mode differ between Bowers & Wilkins hardware generations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BwAncWireProfile {
@@ -331,44 +444,67 @@ impl BwAncWireProfile {
         }
     }
 
-    /// Translates a normalized mode string ("off", "anc", "transparency", "wind") into the wire integer.
-    pub fn to_wire_value(&self, mode: &str) -> u8 {
-        match self {
-            Self::Standard => match mode {
-                "off" => 0,
-                "anc" | "nc" | "on" => 1,
-                "transparency" | "ambient" | "passthrough" => 2,
-                "wind" | "auto" => 3,
-                _ => 1,
-            },
-            Self::OriginalPx8 => match mode {
-                "off" => 1,
-                "anc" | "nc" | "on" => 2,
-                "transparency" | "ambient" | "passthrough" => 3,
-                "wind" | "auto" => 4,
-                _ => 2,
-            },
+    /// Translates a [`BwAncMode`] into the firmware wire integer for this profile.
+    pub fn to_wire_value(&self, mode: BwAncMode) -> u8 {
+        match (self, mode) {
+            (Self::Standard, BwAncMode::Off) => 0,
+            (Self::Standard, BwAncMode::NoiseCancellation) => 1,
+            (Self::Standard, BwAncMode::PassThrough) => 2,
+            (Self::OriginalPx8, BwAncMode::Off) => 1,
+            (Self::OriginalPx8, BwAncMode::NoiseCancellation) => 2,
+            (Self::OriginalPx8, BwAncMode::PassThrough) => 3,
         }
     }
 
-    /// Translates a wire integer into a normalized mode string.
-    pub fn from_wire_value(&self, val: u8) -> &'static str {
-        match self {
-            Self::Standard => match val {
-                0 => "off",
-                1 => "anc",
-                2 => "transparency",
-                3 => "wind",
-                _ => "anc",
-            },
-            Self::OriginalPx8 => match val {
-                1 => "off",
-                2 => "anc",
-                3 => "transparency",
-                4 => "wind",
-                _ => "anc",
-            },
+    /// Translates a firmware wire integer into a [`BwAncMode`], or `None` if out of range.
+    pub fn from_wire_value(&self, val: u8) -> Option<BwAncMode> {
+        match (self, val) {
+            (Self::Standard, 0) => Some(BwAncMode::Off),
+            (Self::Standard, 1) => Some(BwAncMode::NoiseCancellation),
+            (Self::Standard, 2) => Some(BwAncMode::PassThrough),
+            (Self::OriginalPx8, 1) => Some(BwAncMode::Off),
+            (Self::OriginalPx8, 2) => Some(BwAncMode::NoiseCancellation),
+            (Self::OriginalPx8, 3) => Some(BwAncMode::PassThrough),
+            _ => None,
         }
+    }
+
+    /// Detects if an observed hardware wire value proves the opposite profile is active.
+    pub fn detect_profile_correction(&self, observed_wire_val: u8) -> Option<Self> {
+        match (self, observed_wire_val) {
+            (Self::OriginalPx8, 0) => Some(Self::Standard),
+            (Self::Standard, 3) => Some(Self::OriginalPx8),
+            _ => None,
+        }
+    }
+}
+
+/// Parses Bowers & Wilkins wear sensor sensitivity (`1 = Low`, `2 = Normal`, `3 = High`).
+pub fn parse_bw_wear_sensitivity(s: &str) -> Option<u8> {
+    match s.trim().to_lowercase().as_str() {
+        "low" | "1" => Some(1),
+        "medium" | "normal" | "2" => Some(2),
+        "high" | "3" => Some(3),
+        _ => None,
+    }
+}
+
+/// Formats a Bowers & Wilkins wear sensor sensitivity wire value (`1..=3`) for display.
+pub fn format_bw_wear_sensitivity(val: i32) -> Option<&'static str> {
+    match val {
+        1 => Some("Low"),
+        2 => Some("Normal"),
+        3 => Some("High"),
+        _ => None,
+    }
+}
+
+/// Parses a Bowers & Wilkins quick-action button mode (`"anc"` or `"voice"`).
+pub fn parse_bw_action_button(s: &str) -> Option<(u8, &'static str)> {
+    match s.trim().to_lowercase().as_str() {
+        "anc" | "noise" | "listening" | "0" => Some((0, "anc")),
+        "voice" | "assistant" | "1" => Some((1, "voice")),
+        _ => None,
     }
 }
 
@@ -571,24 +707,106 @@ mod tests {
     #[test]
     fn test_bw_anc_wire_values() {
         let p = BwAncWireProfile::OriginalPx8;
-        assert_eq!(p.to_wire_value("off"), 1);
-        assert_eq!(p.to_wire_value("anc"), 2);
-        assert_eq!(p.to_wire_value("transparency"), 3);
-        assert_eq!(p.to_wire_value("wind"), 4);
-        assert_eq!(p.from_wire_value(1), "off");
-        assert_eq!(p.from_wire_value(2), "anc");
-        assert_eq!(p.from_wire_value(3), "transparency");
-        assert_eq!(p.from_wire_value(4), "wind");
+        assert_eq!(p.to_wire_value(BwAncMode::Off), 1);
+        assert_eq!(p.to_wire_value(BwAncMode::NoiseCancellation), 2);
+        assert_eq!(p.to_wire_value(BwAncMode::PassThrough), 3);
+        assert_eq!(p.from_wire_value(1), Some(BwAncMode::Off));
+        assert_eq!(p.from_wire_value(2), Some(BwAncMode::NoiseCancellation));
+        assert_eq!(p.from_wire_value(3), Some(BwAncMode::PassThrough));
+        assert_eq!(p.from_wire_value(0), None);
+        assert_eq!(p.from_wire_value(4), None);
 
         let s = BwAncWireProfile::Standard;
-        assert_eq!(s.to_wire_value("off"), 0);
-        assert_eq!(s.to_wire_value("anc"), 1);
-        assert_eq!(s.to_wire_value("transparency"), 2);
-        assert_eq!(s.to_wire_value("wind"), 3);
-        assert_eq!(s.from_wire_value(0), "off");
-        assert_eq!(s.from_wire_value(1), "anc");
-        assert_eq!(s.from_wire_value(2), "transparency");
-        assert_eq!(s.from_wire_value(3), "wind");
+        assert_eq!(s.to_wire_value(BwAncMode::Off), 0);
+        assert_eq!(s.to_wire_value(BwAncMode::NoiseCancellation), 1);
+        assert_eq!(s.to_wire_value(BwAncMode::PassThrough), 2);
+        assert_eq!(s.from_wire_value(0), Some(BwAncMode::Off));
+        assert_eq!(s.from_wire_value(1), Some(BwAncMode::NoiseCancellation));
+        assert_eq!(s.from_wire_value(2), Some(BwAncMode::PassThrough));
+        assert_eq!(s.from_wire_value(3), None);
+    }
+
+    #[test]
+    fn test_bw_anc_mode_parse_and_profile_correction() {
+        assert_eq!(BwAncMode::parse("off"), Some(BwAncMode::Off));
+        assert_eq!(BwAncMode::parse("ANC"), Some(BwAncMode::NoiseCancellation));
+        assert_eq!(
+            BwAncMode::parse("noise_cancellation"),
+            Some(BwAncMode::NoiseCancellation)
+        );
+        assert_eq!(
+            BwAncMode::parse("transparency"),
+            Some(BwAncMode::PassThrough)
+        );
+        assert_eq!(BwAncMode::parse("ambient"), Some(BwAncMode::PassThrough));
+        assert_eq!(
+            BwAncMode::parse("pass-through"),
+            Some(BwAncMode::PassThrough)
+        );
+        assert_eq!(BwAncMode::parse("wind"), None);
+        assert_eq!(BwAncMode::parse("adaptive"), None);
+        assert_eq!(BwAncMode::parse(""), None);
+
+        assert_eq!(BwAncMode::Off.as_canonical_str(), "off");
+        assert_eq!(BwAncMode::NoiseCancellation.as_canonical_str(), "anc");
+        assert_eq!(BwAncMode::PassThrough.as_canonical_str(), "transparency");
+
+        assert_eq!(
+            BwAncWireProfile::OriginalPx8.detect_profile_correction(0),
+            Some(BwAncWireProfile::Standard)
+        );
+        assert_eq!(
+            BwAncWireProfile::Standard.detect_profile_correction(3),
+            Some(BwAncWireProfile::OriginalPx8)
+        );
+        assert_eq!(
+            BwAncWireProfile::OriginalPx8.detect_profile_correction(2),
+            None
+        );
+        assert_eq!(
+            BwAncWireProfile::Standard.detect_profile_correction(1),
+            None
+        );
+    }
+
+    #[test]
+    fn test_bw_button_and_wear_sensitivity_helpers() {
+        assert_eq!(parse_bw_wear_sensitivity("low"), Some(1));
+        assert_eq!(parse_bw_wear_sensitivity("1"), Some(1));
+        assert_eq!(parse_bw_wear_sensitivity("normal"), Some(2));
+        assert_eq!(parse_bw_wear_sensitivity("medium"), Some(2));
+        assert_eq!(parse_bw_wear_sensitivity("2"), Some(2));
+        assert_eq!(parse_bw_wear_sensitivity("high"), Some(3));
+        assert_eq!(parse_bw_wear_sensitivity("3"), Some(3));
+        assert_eq!(parse_bw_wear_sensitivity("0"), None);
+        assert_eq!(format_bw_wear_sensitivity(1), Some("Low"));
+        assert_eq!(format_bw_wear_sensitivity(2), Some("Normal"));
+        assert_eq!(format_bw_wear_sensitivity(3), Some("High"));
+        assert_eq!(format_bw_wear_sensitivity(0), None);
+
+        assert_eq!(parse_bw_action_button("anc"), Some((0, "anc")));
+        assert_eq!(parse_bw_action_button("voice"), Some((1, "voice")));
+        assert_eq!(parse_bw_action_button("assistant"), Some((1, "voice")));
+        assert_eq!(parse_bw_action_button("invalid"), None);
+
+        // Simulated BUTTON_GET response with MessagePack boolean payload (Original Px8 / Px7 S2e)
+        let bool_payload = rmp_serde::to_vec(&true).unwrap();
+        let mut raw_bool = vec![0x0C, 0x92, 0x2B, 0x08, 0x00, 0x00];
+        let len = bool_payload.len() as u16;
+        raw_bool.push((len & 0xFF) as u8);
+        raw_bool.push(((len >> 8) & 0xFF) as u8);
+        raw_bool.extend_from_slice(&bool_payload);
+        let msg_bool = BWRPC::decode(&raw_bool).unwrap();
+        assert_eq!(msg_bool.decode_button_mode(), Some(1));
+
+        let int_payload = rmp_serde::to_vec(&0u8).unwrap();
+        let mut raw_int = vec![0x0C, 0x92, 0x2B, 0x08, 0x00, 0x00];
+        let len_int = int_payload.len() as u16;
+        raw_int.push((len_int & 0xFF) as u8);
+        raw_int.push(((len_int >> 8) & 0xFF) as u8);
+        raw_int.extend_from_slice(&int_payload);
+        let msg_int = BWRPC::decode(&raw_int).unwrap();
+        assert_eq!(msg_int.decode_button_mode(), Some(0));
     }
 
     #[test]

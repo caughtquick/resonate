@@ -13,6 +13,8 @@ pub struct ResonateStatusDto {
     pub connection_state: String,
     #[serde(rename = "deviceName", default)]
     pub device_name: String,
+    #[serde(rename = "modelName", default)]
+    pub model_name: String,
     #[serde(default)]
     pub vendor: String,
     #[serde(rename = "batteryPercent")]
@@ -55,6 +57,14 @@ pub struct ResonateStatusDto {
     pub action_button: String,
     #[serde(rename = "equalizerPreset", default)]
     pub equalizer_preset: String,
+    #[serde(rename = "bwEqMode", default)]
+    pub bw_eq_mode: String,
+    #[serde(rename = "bwBass", default)]
+    pub bw_bass: Option<i32>,
+    #[serde(rename = "bwTreble", default)]
+    pub bw_treble: Option<i32>,
+    #[serde(rename = "bwEqBands", default)]
+    pub bw_eq_bands: Option<Vec<i32>>,
 }
 
 fn default_action_button() -> String {
@@ -217,6 +227,11 @@ impl ResonateDbusClient {
     /// Remaps the physical custom action button.
     pub async fn set_action_button(&self, action: &str) -> Result<(bool, String), zbus::Error> {
         self.proxy.call("SetActionButton", &(action,)).await
+    }
+
+    /// Renames the currently connected headphone.
+    pub async fn rename_device(&self, name: &str) -> Result<(bool, String), zbus::Error> {
+        self.proxy.call("Rename", &(name,)).await
     }
 
     /// Connects to a device by MAC address or name substring.

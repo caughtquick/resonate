@@ -3,7 +3,7 @@
 Resonate is a native Linux Bluetooth headphone daemon and CLI providing reverse-engineered, vendor-specific controls for supported **Apple / Beats** (AirPods, AirPods Pro, AirPods Max, Beats) and **Bowers & Wilkins** (Px7, Px8, Pi) wireless headphones.
 
 It brings first-class desktop integration to Linux:
-- **Resonate Studio GUI** (`resonate-studio`): Full-featured desktop application built with Slint providing real-time battery HUD, tactile ANC switching, interactive B&W parametric EQ curves, hardware personalization, and daemon supervision.
+- **Resonate Studio GUI** (`resonate-studio`): Full-featured desktop application built with Iced providing real-time battery HUD, tactile ANC switching, interactive B&W parametric EQ curves, hardware personalization, and daemon supervision.
 - **Active Noise Cancellation (ANC)** mode toggling (Off, Noise Cancellation, Transparency, Adaptive, Wind Reduction)
 - **Detailed battery telemetry** (left bud, right bud, charging case, and charging indicators)
 - **Smart auto-pause / auto-resume** via MPRIS when earbuds are removed or re-inserted
@@ -315,7 +315,7 @@ resonate disconnect
 
 #### `resonate anc [mode]`
 Gets or sets the active noise cancellation / listening mode.
-Supported modes: `off`, `anc` (or `nc`), `ambient` (or `transparency`), `adaptive`, `wind`.
+Supported modes: `off`, `anc` (or `nc`), `ambient` (or `transparency`), `adaptive`, `wind`, `toggle`, `get`.
 
 ```bash
 # Query current mode
@@ -400,6 +400,9 @@ Sets the auto-power off / sleep timer.
 #### `resonate button [anc|voice]` (B&W)
 Remaps the physical action button on Bowers & Wilkins headphones.
 
+#### `resonate rename [name...]`
+Gets or sets the connected headphone's Bluetooth name (omit `name` to display the current device name).
+
 ---
 
 ### Shell Completions
@@ -421,7 +424,7 @@ resonate completion fish > ~/.config/fish/completions/resonate.fish
 
 ## Resonate Studio (Desktop GUI)
 
-Resonate includes **Resonate Studio** (`resonate-studio`), a dedicated, hardware-accelerated desktop application built with [Slint](https://slint.dev/) designed for complete headphone management on modern Linux desktops (Wayland, Niri, GNOME, KDE, Sway).
+Resonate includes **Resonate Studio** (`resonate-studio`), a dedicated, hardware-accelerated desktop application built with [Iced](https://iced.rs/) designed for complete headphone management on modern Linux desktops (Wayland, Niri, GNOME, KDE, Sway).
 
 ```bash
 # Launch Resonate Studio
@@ -470,7 +473,7 @@ resonate watch --format waybar
 resonate watch --format compact
 
 # Raw format (Full JSON telemetry payload per event)
-resonate watch --format json
+resonate watch --format raw
 ```
 
 ### 1. Waybar Output Format (`--format waybar`)
